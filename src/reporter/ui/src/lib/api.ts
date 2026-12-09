@@ -1,4 +1,41 @@
 import type { GroupWithMembers, Decision } from '../../../../types.js';
+import type { ReviewPage } from '../../../reviewQueue.js';
+
+export type { ReviewPage };
+
+/**
+ * The next groups to review, picked by the server. `strategies` null means every strategy;
+ * an empty list selects none.
+ */
+export const fetchReview = async (strategies: readonly string[] | null): Promise<ReviewPage> => {
+  const query = strategies === null ? '' : `&strategies=${encodeURIComponent(strategies.join(','))}`;
+  const res = await fetch(`/api/review?count=2${query}`);
+  if (!res.ok) throw new Error('Failed to fetch groups');
+  return res.json() as Promise<ReviewPage>;
+};
+
+// Held so the browser doesn't drop the requests before they finish.
+let preloaded: Array<HTMLImageElement | HTMLVideoElement> = [];
+
+/** Start loading the next group's pictures and video headers, so it appears at once. */
+export const preloadGroup = (group: GroupWithMembers | undefined): void => {
+  preloaded = (group?.members ?? []).flatMap((m) => {
+    const src = mediaUrl(m.file.path);
+    if (m.file.mimeType.startsWith('image/')) {
+      const img = new Image();
+      img.src = src;
+      return [img];
+    }
+    if (m.file.mimeType.startsWith('video/')) {
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      video.muted = true;
+      video.src = src;
+      return [video];
+    }
+    return [];
+  });
+};
 
 export const fetchGroups = async (): Promise<GroupWithMembers[]> => {
   const res = await fetch('/api/groups');

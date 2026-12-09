@@ -5,6 +5,7 @@ import { join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CacheStore } from '../cache/cacheStore.js';
 import type { Decision } from '../types.js';
+import { createReviewQueue } from './reviewQueue.js';
 
 const UI_DIST = join(dirname(fileURLToPath(import.meta.url)), 'ui/dist');
 
@@ -21,6 +22,9 @@ type ReportServerOptions = {
  * Creates the Express report server.
  *
  * Routes:
+ * - `GET  /api/review?strategies=a,b&count=2` — the next groups to review, most space freed
+ *   first, with groups left in total and per strategy. Omit `strategies` for all of them;
+ *   an empty value selects none. This is what the review page uses.
  * - `GET  /api/groups`         — undecided groups with members, ordered by quality score DESC.
  * - `GET  /api/groups/all`     — all groups including already-decided ones.
  * - `POST /api/groups/:id/action` — save `{ decisions: Record<string, Decision> }` for a group.
@@ -53,6 +57,16 @@ export const createReportServer = ({
     app.use(express.static(UI_DIST));
   }
 
+  // Loaded on first request, then updated in memory as decisions come in.
+  const queue = createReviewQueue(() => store.getGroupsWithMembers(true));
+
+  app.get('/api/review', (req, res) => {
+    const raw = req.query.strategies;
+    const strategies = raw === undefined ? null : String(raw).split(',').filter(Boolean);
+    const count = Math.min(10, Math.max(1, parseInt(String(req.query.count ?? '2'), 10) || 2));
+    res.json(queue.next(strategies, count));
+  });
+
   app.get('/api/groups', (_req, res) => {
     res.json(store.getGroupsWithMembers(true));
   });
@@ -73,6 +87,7 @@ export const createReportServer = ({
       return;
     }
     store.saveReportAction(groupId, decisions);
+    queue.decide(groupId, decisions);
     res.json({ ok: true });
   });
 
@@ -101,6 +116,7 @@ export const createReportServer = ({
         errors.push({ path: filePath, error: e instanceof Error ? e.message : String(e) });
       }
     }
+    queue.reset();
     res.json({ dryRun: false, deleted, fallback, fallbackDir: FALLBACK_TRASH_DIR, errors });
   });
 

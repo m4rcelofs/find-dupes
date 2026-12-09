@@ -1,9 +1,8 @@
 import type { GroupWithMembers } from '../../../../types.js';
 import { formatDuration } from './describe.js';
-import { visibleMembers } from './order.js';
+import { visibleMembers, isPartsGroup } from '../../../../review/order.js';
 
-/** Groups that pair two files sharing part of their content (not whole-file duplicates). */
-export const isPartsGroup = (strategy: string): boolean => strategy.startsWith('shared');
+export { isPartsGroup };
 
 const fileName = (path: string) => path.split('/').pop() ?? path;
 const span = (startMs: number, endMs: number) => `${formatDuration(startMs / 1000)}–${formatDuration(endMs / 1000)}`;

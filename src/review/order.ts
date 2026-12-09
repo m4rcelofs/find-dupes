@@ -1,5 +1,11 @@
-import type { GroupWithMembers } from '../../../../types.js';
-import { isPartsGroup } from './relation.js';
+/**
+ * Review order and recommendations, shared by the report server (which picks the next
+ * group) and the review page (which shows it).
+ */
+import type { GroupWithMembers } from '../types.js';
+
+/** Groups that pair two files sharing part of their content (not whole-file duplicates). */
+export const isPartsGroup = (strategy: string): boolean => strategy.startsWith('shared');
 
 type Member = GroupWithMembers['members'][number];
 

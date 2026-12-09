@@ -1,17 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fetchGroups, commitDeletes, fetchPendingCount, type CommitResult } from './lib/api.js';
+  import { fetchReview, preloadGroup, commitDeletes, fetchPendingCount, type CommitResult, type ReviewPage } from './lib/api.js';
   import { formatCommitProgress } from './lib/progress.js';
-  import { availableStrategies, applyStrategyFilter, reconcileSelection } from './lib/filters.js';
-  import { sortByGain } from './lib/order.js';
+  import { availableStrategies, reconcileSelection } from './lib/filters.js';
   import GroupView from './lib/GroupView.svelte';
-  import type { GroupWithMembers } from '../../../types.js';
 
-  let groups = $state<GroupWithMembers[]>([]);
+  let page = $state<ReviewPage | null>(null);
   let status = $state('');
   let pendingCount = $state(0);
   // True on first paint: without it the empty-list branch renders "No duplicate groups
-  // found." for the several seconds /api/groups takes on a network volume.
+  // found." while the server loads the groups (seconds, on a network volume).
   let loading = $state(true);
   // Tells "all reviewed" apart from "none found" — both leave the list empty.
   let decidedAny = $state(false);
@@ -47,28 +45,32 @@
       : [...selectedStrategies, strategy];
     selectedStrategies = next;
     writeSavedStrategies(next);
+    refresh().catch((e) => { status = `Failed to load groups: ${e}`; });
   };
 
-  // Skip groups with nothing left to decide: need ≥2 visible (non-deleted) members
-  // with at least one still undecided.
-  const loadGroups = async () => {
-    const all = await fetchGroups();
-    return all.filter((g) => {
-      const visible = g.members.filter((m) => m.priorDecision !== 'delete');
-      return visible.length >= 2 && visible.some((m) => !m.priorDecision);
-    });
+  // The server picks the next groups (most space freed first, within the filter) and
+  // updates its list as decisions come in, so a decision costs one small request instead
+  // of reloading every group. Each refresh supersedes earlier ones: after a quick run of
+  // filter clicks, an older, slower answer must not overwrite a newer one.
+  let latest = 0;
+  const show = (next: ReviewPage) => {
+    page = next;
+    preloadGroup(next.groups[1]);
+  };
+  const refresh = async (): Promise<void> => {
+    const ticket = ++latest;
+    const next = await fetchReview(selectedStrategies);
+    if (ticket === latest) show(next);
   };
 
   onMount(async () => {
     try {
-      const loaded = await loadGroups();
-      // No await between these two, or an empty saved selection would render the
-      // "no groups match" state for a frame.
-      groups = loaded;
-      selectedStrategies = reconcileSelection(
-        readSavedStrategies(),
-        availableStrategies(loaded).map((s) => s.strategy),
-      );
+      const first = await fetchReview(null);
+      const all = availableStrategies(first.strategies).map((s) => s.strategy);
+      // Set before the page so an empty saved selection never renders "no groups match".
+      selectedStrategies = reconcileSelection(readSavedStrategies(), all);
+      if (selectedStrategies.length === all.length) show(first);
+      else await refresh();
     } catch (e) {
       status = `Failed to load groups: ${e}`;
     } finally {
@@ -77,25 +79,19 @@
     await refreshPendingCount();
   });
 
-  // Every decided group gains a report_actions row and is excluded server-side, so the list
-  // shrinks and the next group is always the head — there is no cursor to advance.
-  // Counts come from the unfiltered list so they stay put when a box is unchecked.
-  const strategies = $derived(availableStrategies(groups));
-  // Most space freed first (see sortByGain).
-  const filteredGroups = $derived(sortByGain(applyStrategyFilter(groups, selectedStrategies)));
-  const currentGroup = $derived(filteredGroups[0]);
-  const remaining = $derived(filteredGroups.length);
+  // Counts cover every strategy, so they stay put when a box is unchecked.
+  const strategies = $derived(availableStrategies(page?.strategies ?? []));
+  const totalLeft = $derived(strategies.reduce((n, s) => n + s.count, 0));
+  const currentGroup = $derived(page?.groups[0]);
+  const remaining = $derived(page?.remaining ?? 0);
   const commitProgress = $derived(formatCommitProgress({ total: commitTotal, pending: pendingCount }));
 
   const onDecided = async () => {
-    decidedAny = true; // the decision is already saved server-side, however the reload goes
-    loading = true;
+    decidedAny = true; // the decision is already saved server-side, however the refresh goes
     try {
-      groups = await loadGroups();
+      await refresh();
     } catch (e) {
-      status = `Failed to reload groups: ${e}`;
-    } finally {
-      loading = false;
+      status = `Failed to load the next group: ${e}`;
     }
     refreshPendingCount();
   };
@@ -153,7 +149,7 @@
       status = parts.join(' ');
 
       loading = true;
-      try { groups = await loadGroups(); }
+      try { await refresh(); }
       catch (e) { status = `${status} Failed to reload groups: ${e}`; }
       finally { loading = false; }
     }
@@ -203,7 +199,7 @@
     {#key currentGroup.id}
       <GroupView group={currentGroup} onDecided={onDecided} />
     {/key}
-  {:else if groups.length === 0}
+  {:else if totalLeft === 0}
     <p class="empty">{decidedAny ? 'All groups reviewed.' : 'No duplicate groups found.'}</p>
   {:else}
     <p class="empty">No groups match the current filter.</p>

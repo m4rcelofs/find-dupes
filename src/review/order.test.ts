@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { recommendedKeeperId, reclaimableBytes, sortByGain } from './order.js';
-import type { GroupWithMembers } from '../../../../types.js';
+import type { GroupWithMembers } from '../types.js';
 
 type M = { fileId: number; size: number; quality?: number; res?: boolean; prior?: 'keep' | 'delete' };
 

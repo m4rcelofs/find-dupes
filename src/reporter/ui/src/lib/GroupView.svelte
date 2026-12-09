@@ -3,7 +3,7 @@
   import { saveAction } from './api.js';
   import { playWindow, MAX_CONCURRENT_PLAYBACK, syncTarget, memberOffsets, startPositions } from './playback.js';
   import { describeRelation, timelineFor, isMirrored, metricLabel, isPartsGroup } from './relation.js';
-  import { visibleMembers as visibleOf, comparesByQuality, bestMemberId as bestOf } from './order.js';
+  import { visibleMembers as visibleOf, comparesByQuality, bestMemberId as bestOf } from '../../../../review/order.js';
   import { strategyLabel } from './filters.js';
   import type { GroupWithMembers, Decision } from '../../../../types.js';
 
@@ -146,29 +146,31 @@
 
   const hasDecisions = $derived(Object.keys(decisions).length > 0);
 
-  const onSubmit = async () => {
-    await saveAction(group.id, decisions);
+  // One decision per group: this view stays on screen until the next group arrives, and a
+  // second Enter in that moment must not save again.
+  let saving = false;
+  const decide = async (d: Record<string, Decision>) => {
+    if (saving) return;
+    saving = true;
+    try {
+      await saveAction(group.id, d);
+    } catch (e) {
+      saving = false;
+      throw e;
+    }
     onDecided();
   };
 
-  const onSkip = async () => {
-    await saveAction(group.id, Object.fromEntries(visibleMembers.map((m) => [String(m.fileId), 'skip' as Decision])));
-    onDecided();
-  };
+  const onSubmit = () => decide(decisions);
 
-  const onKeepAll = async () => {
-    await saveAction(group.id, Object.fromEntries(visibleMembers.map((m) => [String(m.fileId), 'keep' as Decision])));
-    onDecided();
-  };
+  const onSkip = () => decide(Object.fromEntries(visibleMembers.map((m) => [String(m.fileId), 'skip' as Decision])));
+
+  const onKeepAll = () => decide(Object.fromEntries(visibleMembers.map((m) => [String(m.fileId), 'keep' as Decision])));
 
   // For exact matches: clicking Keep on one file auto-marks the rest as delete and submits immediately.
-  const onKeepExact = async (fileId: number) => {
-    const autoDecisions = Object.fromEntries(
-      visibleMembers.map((m) => [String(m.fileId), (m.fileId === fileId ? 'keep' : 'delete') as Decision]),
-    );
-    await saveAction(group.id, autoDecisions);
-    onDecided();
-  };
+  const onKeepExact = (fileId: number) => decide(Object.fromEntries(
+    visibleMembers.map((m) => [String(m.fileId), (m.fileId === fileId ? 'keep' : 'delete') as Decision]),
+  ));
 
   // Ignore keystrokes aimed at a control (buttons, the filter checkboxes, …) so focusing
   // one cannot decide the group behind it.

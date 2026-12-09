@@ -413,32 +413,46 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
       }
     }
 
-    let groupQuery = `
-      SELECT mg.*,
-        (SELECT SUM(f.size) FROM match_group_members mgm JOIN files f ON f.id = mgm.file_id WHERE mgm.group_id = mg.id) AS total_size
-      FROM match_groups mg`;
-    if (undecidedOnly) {
-      groupQuery += ' WHERE mg.id NOT IN (SELECT group_id FROM report_actions)';
-    }
-    groupQuery += ' ORDER BY mg.similarity_score DESC, total_size DESC';
-    const groups = db.prepare(groupQuery).all() as Array<{
+    // Two queries in all, not one per group: with thousands of groups, and the database
+    // on a network share, per-group queries took seconds.
+    const undecided = undecidedOnly ? 'WHERE mg.id NOT IN (SELECT group_id FROM report_actions)' : '';
+    const groups = db.prepare(`
+      SELECT mg.*, COALESCE(t.total_size, 0) AS total_size
+      FROM match_groups mg
+      LEFT JOIN (
+        SELECT mgm.group_id, SUM(f.size) AS total_size
+        FROM match_group_members mgm JOIN files f ON f.id = mgm.file_id
+        GROUP BY mgm.group_id
+      ) t ON t.group_id = mg.id
+      ${undecided}
+      ORDER BY mg.similarity_score DESC, total_size DESC
+    `).all() as Array<{
       id: number; strategy: string; representative_fingerprint: string;
       similarity_score: number; created_at: number; details_json: string;
     }>;
 
+    const membersByGroup = new Map<number, Array<Record<string, unknown> & { mgm_id: number }>>();
+    const memberRows = db.prepare(`
+      SELECT mgm.id as mgm_id, mgm.group_id, mgm.file_id, mgm.quality_score,
+             f.path, f.size, f.mtime, f.mime_type, f.scanned_at, f.deleted,
+             md.metadata_json, vq.metadata_json AS quality_json, sr.fingerprint
+      FROM match_group_members mgm
+      JOIN match_groups mg ON mg.id = mgm.group_id
+      JOIN files f ON f.id = mgm.file_id
+      LEFT JOIN strategy_results sr ON sr.file_id = mgm.file_id AND sr.strategy = mg.strategy
+      LEFT JOIN strategy_results md ON md.file_id = mgm.file_id AND md.strategy = 'metadata'
+      LEFT JOIN strategy_results vq ON vq.file_id = mgm.file_id AND vq.strategy = 'videoQuality'
+      ${undecided}
+      ORDER BY mgm.group_id, mgm.quality_score DESC
+    `).all() as Array<Record<string, unknown> & { mgm_id: number; group_id: number }>;
+    for (const row of memberRows) {
+      const list = membersByGroup.get(row.group_id);
+      if (list) list.push(row);
+      else membersByGroup.set(row.group_id, [row]);
+    }
+
     return groups.map((g) => {
-      const members = db.prepare(`
-        SELECT mgm.id as mgm_id, mgm.group_id, mgm.file_id, mgm.quality_score,
-               f.path, f.size, f.mtime, f.mime_type, f.scanned_at, f.deleted,
-               md.metadata_json, vq.metadata_json AS quality_json, sr.fingerprint
-        FROM match_group_members mgm
-        JOIN files f ON f.id = mgm.file_id
-        LEFT JOIN strategy_results sr ON sr.file_id = mgm.file_id AND sr.strategy = ?
-        LEFT JOIN strategy_results md ON md.file_id = mgm.file_id AND md.strategy = 'metadata'
-        LEFT JOIN strategy_results vq ON vq.file_id = mgm.file_id AND vq.strategy = 'videoQuality'
-        WHERE mgm.group_id = ?
-        ORDER BY mgm.quality_score DESC
-      `).all(g.strategy, g.id) as Array<Record<string, unknown> & { mgm_id: number }>;
+      const members = membersByGroup.get(g.id) ?? [];
 
       return {
         id: g.id,

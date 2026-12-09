@@ -42,6 +42,27 @@ describe('GET /api/groups', () => {
   });
 });
 
+describe('GET /api/review', () => {
+  it('returns the next group and counts, and moves on after a decision', async () => {
+    const { groupId, id1, id2 } = seedGroup();
+    const first = await request(app).get('/api/review');
+    expect(first.status).toBe(200);
+    expect(first.body.groups.map((g: { id: number }) => g.id)).toEqual([groupId]);
+    expect(first.body).toMatchObject({ remaining: 1, strategies: [{ strategy: 'exactHash', count: 1 }] });
+
+    await request(app).post(`/api/groups/${groupId}/action`).send({ decisions: { [id1]: 'keep', [id2]: 'delete' } });
+    const after = await request(app).get('/api/review');
+    expect(after.body).toEqual({ groups: [], remaining: 0, strategies: [] });
+  });
+
+  it('filters by strategy; an empty list selects none', async () => {
+    seedGroup();
+    expect((await request(app).get('/api/review?strategies=perceptualImage')).body.remaining).toBe(0);
+    expect((await request(app).get('/api/review?strategies=')).body.remaining).toBe(0);
+    expect((await request(app).get('/api/review?strategies=exactHash,perceptualImage')).body.remaining).toBe(1);
+  });
+});
+
 describe('POST /api/groups/:id/action', () => {
   it('saves decisions and returns 200', async () => {
     const { groupId, id1, id2 } = seedGroup();

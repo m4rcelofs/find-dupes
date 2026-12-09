@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { availableStrategies, applyStrategyFilter, reconcileSelection, strategyLabel } from './filters.js';
-import type { GroupWithMembers } from '../../../../types.js';
+import { availableStrategies, reconcileSelection, strategyLabel } from './filters.js';
 
-/** Only `strategy` is read, so a stub is enough. */
-const group = (id: number, strategy: string) => ({ id, strategy }) as GroupWithMembers;
+/** Group counts per strategy, as the server sends them. */
+const counts = (...strategies: string[]) => {
+  const m = new Map<string, number>();
+  for (const s of strategies) m.set(s, (m.get(s) ?? 0) + 1);
+  return [...m].map(([strategy, count]) => ({ strategy, count }));
+};
 
 describe('strategyLabel', () => {
   it('maps the known strategies to readable names', () => {
@@ -26,7 +29,7 @@ describe('availableStrategies', () => {
   });
 
   it('counts groups per strategy', () => {
-    const groups = [group(1, 'exactHash'), group(2, 'exactHash'), group(3, 'audioFingerprint')];
+    const groups = counts('exactHash', 'exactHash', 'audioFingerprint');
     expect(availableStrategies(groups)).toEqual([
       { strategy: 'exactHash', label: 'Exact match', count: 2 },
       { strategy: 'audioFingerprint', label: 'Audio', count: 1 },
@@ -34,50 +37,26 @@ describe('availableStrategies', () => {
   });
 
   it('uses a fixed display order regardless of input order', () => {
-    const groups = [group(1, 'metadata'), group(2, 'audioFingerprint'), group(3, 'exactHash')];
+    const groups = counts('metadata', 'audioFingerprint', 'exactHash');
     expect(availableStrategies(groups).map((s) => s.strategy)).toEqual([
       'exactHash', 'audioFingerprint', 'metadata',
     ]);
   });
 
   it('omits strategies with no groups', () => {
-    expect(availableStrategies([group(1, 'exactHash')]).map((s) => s.strategy)).toEqual(['exactHash']);
+    expect(availableStrategies([{ strategy: 'exactHash', count: 1 }, { strategy: 'metadata', count: 0 }]).map((s) => s.strategy)).toEqual(['exactHash']);
   });
 
   it('sorts unknown strategies after the known ones, alphabetically', () => {
-    const groups = [group(1, 'zebra'), group(2, 'aardvark'), group(3, 'metadata')];
+    const groups = counts('zebra', 'aardvark', 'metadata');
     expect(availableStrategies(groups).map((s) => s.strategy)).toEqual(['metadata', 'aardvark', 'zebra']);
     expect(availableStrategies(groups)[1].label).toBe('aardvark');
   });
 
   it('does not mutate its input', () => {
-    const groups = [group(1, 'metadata'), group(2, 'exactHash')];
+    const groups = counts('metadata', 'exactHash');
     availableStrategies(groups);
     expect(groups.map((g) => g.strategy)).toEqual(['metadata', 'exactHash']);
-  });
-});
-
-describe('applyStrategyFilter', () => {
-  const groups = [group(1, 'exactHash'), group(2, 'audioFingerprint'), group(3, 'exactHash')];
-
-  it('keeps only groups from the selected strategies, in order', () => {
-    expect(applyStrategyFilter(groups, ['exactHash']).map((g) => g.id)).toEqual([1, 3]);
-  });
-
-  it('returns everything when all strategies are selected', () => {
-    expect(applyStrategyFilter(groups, ['exactHash', 'audioFingerprint']).map((g) => g.id)).toEqual([1, 2, 3]);
-  });
-
-  it('returns nothing when the selection is empty', () => {
-    expect(applyStrategyFilter(groups, [])).toEqual([]);
-  });
-
-  it('returns nothing when the selection names no strategy present in the data', () => {
-    expect(applyStrategyFilter(groups, ['metadata'])).toEqual([]);
-  });
-
-  it('returns a new array rather than the input', () => {
-    expect(applyStrategyFilter(groups, ['exactHash', 'audioFingerprint'])).not.toBe(groups);
   });
 });
 
