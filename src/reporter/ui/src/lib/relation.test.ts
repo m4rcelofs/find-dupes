@@ -25,18 +25,31 @@ const contains = group({
 
 describe('describeRelation', () => {
   it('describes a contained clip with its position', () => {
-    expect(describeRelation(contains)).toBe('clip.mp4 is contained in film.mkv at 12:30–14:28 (98% of it matches). One copy is mirrored.');
+    expect(describeRelation(contains)).toBe('The right video is contained in the left one at 12:30–14:28 (98% of it matches). One copy is mirrored.');
   });
 
   it('mentions other copies the same clip was found in', () => {
     const g = group({ ...contains.details, mirrored: false, alsoIn: [7, 8] });
-    expect(describeRelation(g)).toBe('clip.mp4 is contained in film.mkv at 12:30–14:28 (98% of it matches). Also found in 2 other copies of the same video.');
+    expect(describeRelation(g)).toBe('The right video is contained in the left one at 12:30–14:28 (98% of it matches). Also found in 2 other copies of the same video.');
   });
 
   it('describes partial overlaps', () => {
     const g = group({ relation: { kind: 'overlap', fileA: 1, fileB: 2, offsetMs: 0, coverageA: 0.1, coverageB: 0.5, sharedMs: 60_000,
       segments: [{ aStart: 60_000, aEnd: 120_000, bStart: 0, bEnd: 60_000 }] } });
-    expect(describeRelation(g)).toBe('film.mkv and clip.mp4 share 1:00: 1:00–2:00 of the first, 0:00–1:00 of the second.');
+    expect(describeRelation(g)).toBe('The left and right videos share 1:00: 1:00–2:00 of the left one, 0:00–1:00 of the right one.');
+  });
+
+  it('follows the cards when the first file of the relation is on the right', () => {
+    const g = group({ relation: { kind: 'overlap', fileA: 2, fileB: 1, offsetMs: 0, coverageA: 0.5, coverageB: 0.1, sharedMs: 60_000,
+      segments: [{ aStart: 0, aEnd: 60_000, bStart: 60_000, bEnd: 120_000 }] } });
+    expect(describeRelation(g)).toBe('The left and right videos share 1:00: 1:00–2:00 of the left one, 0:00–1:00 of the right one.');
+    expect(describeRelation({ ...contains, members: [...contains.members].reverse() }))
+      .toBe('The left video is contained in the right one at 12:30–14:28 (98% of it matches). One copy is mirrored.');
+  });
+
+  it('names the files when one card is hidden', () => {
+    const g = { ...contains, members: [contains.members[0], { ...contains.members[1], priorDecision: 'delete' as const }] };
+    expect(describeRelation(g)).toBe('clip.mp4 is contained in film.mkv at 12:30–14:28 (98% of it matches). One copy is mirrored.');
   });
 
   it('describes aligned duplicates and leaves plain groups alone', () => {
