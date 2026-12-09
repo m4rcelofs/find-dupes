@@ -209,7 +209,8 @@ program
       // Ctrl-C skips the finally below: remove the copies on the way out.
       const s = stager;
       process.once('SIGINT', () => { s.closeSync(); process.exit(130); });
-      console.log(`${share ? `${share} ` : ''}Copying each file to ${stager.sessionDir} first (up to ${formatBytes(maxBytes)} at a time).`);
+      if (share) console.log(share);
+      console.log(`Stage dir (up to ${formatBytes(maxBytes)}): ${stager.sessionDir}`);
     } else if (share) {
       console.log(`${share} Add --stage to copy each file locally once instead of reading it several times over the network.`);
     }
