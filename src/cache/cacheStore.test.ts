@@ -426,3 +426,28 @@ describe('getCacheIndex', () => {
     expect(index.get('/r/c.mkv')).toBeUndefined();
   });
 });
+
+describe('transaction and countGroups', () => {
+  it('commits everything written inside a transaction at once, and counts groups and members', () => {
+    const a = store.upsertFile({ path: '/r/a.jpg', size: 1, mtime: 1, mimeType: 'image/jpeg' });
+    const b = store.upsertFile({ path: '/r/b.jpg', size: 1, mtime: 1, mimeType: 'image/jpeg' });
+    const c = store.upsertFile({ path: '/r/c.jpg', size: 1, mtime: 1, mimeType: 'image/jpeg' });
+    store.transaction(() => {
+      const g1 = store.insertMatchGroup('exactHash', 'h', 100);
+      store.insertMatchGroupMember(g1, a, 1);
+      store.insertMatchGroupMember(g1, b, 1);
+      const g2 = store.insertMatchGroup('perceptualImage', 'p', 90);
+      store.insertMatchGroupMember(g2, a, 1);
+      store.insertMatchGroupMember(g2, c, 1);
+    });
+    expect(store.countGroups()).toEqual({ groups: 2, members: 4 });
+  });
+
+  it('rolls back when the function throws', () => {
+    expect(() => store.transaction(() => {
+      store.insertMatchGroup('exactHash', 'h', 100);
+      throw new Error('boom');
+    })).toThrow('boom');
+    expect(store.countGroups()).toEqual({ groups: 0, members: 0 });
+  });
+});

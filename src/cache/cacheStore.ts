@@ -344,6 +344,18 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     }));
   };
 
+  /**
+   * Runs `fn` as one transaction: one commit for everything it writes, instead of one per
+   * statement. On a database on a network share every commit waits on the network.
+   */
+  const transaction = <T>(fn: () => T): T => db.transaction(fn)();
+
+  /** Number of groups, and of group members (a file in two groups counts twice). */
+  const countGroups = (): { groups: number; members: number } => ({
+    groups: (db.prepare('SELECT COUNT(*) AS n FROM match_groups').get() as { n: number }).n,
+    members: (db.prepare('SELECT COUNT(*) AS n FROM match_group_members').get() as { n: number }).n,
+  });
+
   const clearMatchGroupsForStrategy = (strategy: string): void => {
     db.prepare('DELETE FROM match_groups WHERE strategy = ?').run(strategy);
   };
@@ -575,7 +587,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
     upsertSequence, getSequence, iterateSequences, getPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
-    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, close,
+    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, transaction, countGroups, close,
     dbPath,
   };
 };

@@ -11,6 +11,7 @@ import { groupExact, groupPerceptual } from './grouping.js';
 import { computeQualityScore } from './qualityScoring.js';
 import type { Stager, StagedFile } from './staging.js';
 import { SHA256_KEY } from '../strategies/exactHash.js';
+import { createYielder } from '../util/yielder.js';
 
 /**
  * Strategy names that produce match groups. `metadata` is excluded — it is enrichment-only,
@@ -261,6 +262,21 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   const groupingStrategies = strategies.filter((s) => GROUPING_STRATEGY_NAMES.has(s.name));
   for (const name of RETIRED_GROUPING_STRATEGIES) store.clearMatchGroupsForStrategy(name);
 
+  // Groups are written in batches, one transaction each: one commit per group and member
+  // would wait on the network thousands of times when the database is on a share. Between
+  // batches the event loop gets a turn, so the status line keeps redrawing.
+  const SAVE_BATCH = 500;
+  const saveInBatches = async <T>(strategy: string, items: readonly T[], save: (item: T) => void): Promise<void> => {
+    const pause = createYielder();
+    for (let i = 0; i < items.length; i += SAVE_BATCH) {
+      const batch = items.slice(i, i + SAVE_BATCH);
+      store.transaction(() => batch.forEach(save));
+      onProgress({ type: 'saving', strategy, done: Math.min(i + SAVE_BATCH, items.length), total: items.length });
+      const p = pause();
+      if (p) await p;
+    }
+  };
+
   for (const strategy of groupingStrategies) {
     store.clearMatchGroupsForStrategy(strategy.name);
 
@@ -277,7 +293,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
         : await groupPerceptual(liveResults, thresholds[strategy.name] ?? 10,
           (done, total) => onProgress({ type: 'grouping', strategy: strategy.name, done, total }));
 
-    for (const cluster of clusters) {
+    await saveInBatches(strategy.name, clusters, (cluster) => {
       const groupId = store.insertMatchGroup(
         strategy.name,
         cluster.representativeFingerprint,
@@ -294,7 +310,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
         );
         store.insertMatchGroupMember(groupId, fileId, qualityScore);
       }
-    }
+    });
   }
 
   // Sequence strategies: matched as time series, producing duplicate clusters and
@@ -338,19 +354,19 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
       onProgress({ type: 'matching', kind, stage: 'compared', done: tally.measured, candidates: tally.cached, relations: tally.skipped });
     }
 
-    for (const g of groups) {
+    await saveInBatches(profile.strategy, groups, (g) => {
       const groupId = store.insertMatchGroup(g.strategy, g.representative, g.similarity, g.details);
       const scores = new Map(g.fileIds.map((id) => [id, qualityOf(id)]));
       const pick = preferred.get(g);
       // A smaller copy measured as identical to the best one goes to the top.
       if (pick !== undefined) scores.set(pick, Math.max(...scores.values()) * 1.0001 + 1);
       for (const fileId of g.fileIds) store.insertMatchGroupMember(groupId, fileId, scores.get(fileId)!);
-    }
+    });
   }
 
-  const groups = store.getGroupsWithMembers();
-  const fileCount = groups.reduce((sum, g) => sum + g.members.length, 0);
-  onProgress({ type: 'groups', count: groups.length, fileCount, totalFiles: liveFiles.length, skipped, errors, ignoredDirs, ignoredFiles,
+  // Counted, not loaded: loading every group with its members is a query per group.
+  const { groups: groupCount, members: fileCount } = store.countGroups();
+  onProgress({ type: 'groups', count: groupCount, fileCount, totalFiles: liveFiles.length, skipped, errors, ignoredDirs, ignoredFiles,
     scannedBytes, totalBytes,
   });
 };

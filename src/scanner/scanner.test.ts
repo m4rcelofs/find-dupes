@@ -425,3 +425,13 @@ it('clears groups an older version left from the retired audioFingerprint strate
   expect(store.getGroupsWithMembers().filter((x) => x.strategy === 'audioFingerprint')).toEqual([]);
   store.close();
 });
+
+it('saves groups with progress, and counts them for the summary', async () => {
+  for (const n of ['a', 'b', 'c']) copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, `${n}.jpg`));
+  const store = createCacheStore(dbPath);
+  const events: ScanProgressEvent[] = [];
+  await runScan({ rootDir: root, store, strategies: [createExactHashStrategy()], thresholds: {}, onProgress: (e) => events.push(e) });
+  expect(events).toContainEqual({ type: 'saving', strategy: 'exactHash', done: 1, total: 1 });
+  expect(events.find((e) => e.type === 'groups')).toMatchObject({ count: 1, fileCount: 3 });
+  store.close();
+});

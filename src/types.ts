@@ -197,6 +197,8 @@ export type ScanProgressEvent =
       /** Bytes of files analysed so far this run, counted when each one finishes (cached files excluded). */
       scannedBytes: number;
     }
+  /** Writing a strategy's groups to the database, in batches. */
+  | { type: 'saving'; strategy: string; done: number; total: number }
   /** Grouping files by whole-file fingerprints; per strategy, with progress for the slow ones. */
   | { type: 'grouping'; strategy?: string; done?: number; total?: number }
   | { type: 'matching'; kind: string; stage: string; files?: number; candidates?: number; done?: number; relations?: number }

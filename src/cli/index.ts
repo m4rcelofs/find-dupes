@@ -44,6 +44,10 @@ const GROUPING_LABELS: Record<string, string> = {
   exactHash: 'identical files',
   perceptualImage: 'similar images',
   perceptualVideo: 'similar videos',
+  // Sequence strategies: their groups cover full copies and shared parts.
+  videoSequence: 'video matches',
+  audioSequence: 'audio matches',
+  semanticVideo: 'scene matches',
 };
 
 const buildStrategies = (selection: string, program: Command): Strategy[] => {
@@ -212,6 +216,9 @@ program
         writeLine(event.strategy && event.total
           ? `Grouping ${label}: ${(event.done ?? 0).toLocaleString('en-US')}/${event.total.toLocaleString('en-US')} files`
           : 'Grouping…');
+      } else if (event.type === 'saving') {
+        const label = GROUPING_LABELS[event.strategy] ?? event.strategy;
+        writeLine(`Saving ${label}: ${event.done.toLocaleString('en-US')}/${event.total.toLocaleString('en-US')} groups`);
       } else if (event.type === 'matching') {
         const what = `Matching ${event.kind} sequences`;
         if (event.stage === 'indexing') writeLine(`${what}: indexing…`);
