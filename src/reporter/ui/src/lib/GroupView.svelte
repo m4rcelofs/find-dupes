@@ -3,6 +3,7 @@
   import { saveAction } from './api.js';
   import { playWindow, MAX_CONCURRENT_PLAYBACK, syncTarget, memberOffsets, startPositions } from './playback.js';
   import { describeRelation, timelineFor, isMirrored, metricLabel, isPartsGroup } from './relation.js';
+  import { visibleMembers as visibleOf, comparesByQuality, bestMemberId as bestOf } from './order.js';
   import { strategyLabel } from './filters.js';
   import type { GroupWithMembers, Decision } from '../../../../types.js';
 
@@ -22,18 +23,9 @@
   const starts = startPositions(group);
 
   // Hide files already committed for deletion in another group — no value reviewing them again.
-  const visibleMembers = group.members.filter((m) => m.priorDecision !== 'delete');
-
-  // When not all members have resolution data, comparing pixel counts against byte counts
-  // is meaningless — fall back to file size for everyone so the comparison is consistent.
-  const allHaveResolution = visibleMembers.every((m) => m.metadata?.width && m.metadata?.height);
-  const score = (m: typeof visibleMembers[0]) => allHaveResolution ? m.qualityScore : m.file.size;
-
-  const bestMemberId = visibleMembers.reduce((best, m) =>
-    score(m) > score(visibleMembers.find((x) => x.fileId === best) ?? visibleMembers[0])
-      ? m.fileId : best,
-    visibleMembers[0]?.fileId ?? 0,
-  );
+  const visibleMembers = visibleOf(group);
+  const allHaveResolution = comparesByQuality(group);
+  const bestMemberId = bestOf(group) ?? 0;
 
   const bestMember = visibleMembers.find((m) => m.fileId === bestMemberId);
 

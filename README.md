@@ -208,6 +208,8 @@ scan → review in browser → commit deletes
 
 The scan is incremental: if you add files to a directory and re-scan, only the new files are fingerprinted. If you add a new strategy (e.g. you install `fpcalc` later), it will run the new strategy on all files without re-running existing ones.
 
+The report shows the groups that free the most space first: the size of every copy except the one recommended to keep. Groups with no recommended copy (files that only share parts) rank by their total size, and ties go to the closer match.
+
 Decisions made in the report UI are saved to the database immediately. The `Commit Deletes` button performs the actual file deletions (or prints a dry-run summary with `--dry-run`).
 
 ### Network volumes (NAS)

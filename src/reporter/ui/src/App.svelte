@@ -3,6 +3,7 @@
   import { fetchGroups, commitDeletes, fetchPendingCount, type CommitResult } from './lib/api.js';
   import { formatCommitProgress } from './lib/progress.js';
   import { availableStrategies, applyStrategyFilter, reconcileSelection } from './lib/filters.js';
+  import { sortByGain } from './lib/order.js';
   import GroupView from './lib/GroupView.svelte';
   import type { GroupWithMembers } from '../../../types.js';
 
@@ -80,7 +81,8 @@
   // shrinks and the next group is always the head — there is no cursor to advance.
   // Counts come from the unfiltered list so they stay put when a box is unchecked.
   const strategies = $derived(availableStrategies(groups));
-  const filteredGroups = $derived(applyStrategyFilter(groups, selectedStrategies));
+  // Most space freed first (see sortByGain).
+  const filteredGroups = $derived(sortByGain(applyStrategyFilter(groups, selectedStrategies)));
   const currentGroup = $derived(filteredGroups[0]);
   const remaining = $derived(filteredGroups.length);
   const commitProgress = $derived(formatCommitProgress({ total: commitTotal, pending: pendingCount }));
