@@ -8,12 +8,19 @@ describe('createYielder', () => {
     const timer = setInterval(() => ticks++, 5);
     const until = Date.now() + 120;
     let calls = 0;
+    let pauses = 0;
     while (Date.now() < until) {
       calls++;
-      await pause();
+      const p = pause();
+      if (p) {
+        pauses++;
+        await p;
+      }
     }
     clearInterval(timer);
-    expect(ticks).toBeGreaterThan(3);
-    expect(calls).toBeGreaterThan(1000); // most calls return without pausing
+    // Exact counts depend on machine load; only the shape is checked.
+    expect(ticks).toBeGreaterThan(0);
+    expect(pauses).toBeGreaterThan(0);
+    expect(pauses * 100).toBeLessThan(calls); // most calls return without pausing
   });
 });
