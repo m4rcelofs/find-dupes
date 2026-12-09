@@ -17,6 +17,7 @@ import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
 import { formatBytes, formatRate, formatElapsed } from './format.js';
+import { describeVolume } from '../scanner/volume.js';
 
 const intIn = (min: number, max: number) => (v: string): number => {
   const n = Number(v);
@@ -165,6 +166,11 @@ program
         console.log(`To review: ${reportCmd}`);
       }
     };
+
+    const volume = await describeVolume(absRoot);
+    if (volume?.network) {
+      console.log(`Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}): speed depends on the network.`);
+    }
 
     try {
       const quality = strategies.some((s) => s.name === 'videoQuality');

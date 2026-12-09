@@ -206,6 +206,8 @@ Then open [http://localhost:3000](http://localhost:3000) in your browser.
 scan → review in browser → commit deletes
 ```
 
+When the folder is on a network share (SMB, NFS, AFP or WebDAV on macOS; CIFS, NFS or SSHFS on Linux; a UNC path or mapped network drive on Windows), `scan` says so when it starts: scan speed then mostly depends on the network.
+
 The scan is incremental: if you add files to a directory and re-scan, only the new files are fingerprinted. If you add a new strategy (e.g. you install `fpcalc` later), it will run the new strategy on all files without re-running existing ones.
 
 The report shows the groups that free the most space first: the size of every copy except the one recommended to keep. Groups with no recommended copy (files that only share parts) rank by their total size, and ties go to the closer match.
