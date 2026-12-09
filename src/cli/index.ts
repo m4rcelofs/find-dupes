@@ -17,7 +17,7 @@ import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
-import { formatBytes, formatRate, formatElapsed, formatBar } from './format.js';
+import { formatBytes, formatRate, formatElapsed, formatBar, fitWidth } from './format.js';
 import { describeVolume } from '../scanner/volume.js';
 import { createStager, type Stager } from '../scanner/staging.js';
 
@@ -114,13 +114,14 @@ program
 
     const isTTY = process.stdout.isTTY ?? false;
 
-    const cols = (isTTY && process.stdout.columns) ? process.stdout.columns - 1 : Infinity;
     const startedAt = Date.now();
     // Every progress line starts with the time since the scan began. On a terminal it is
     // redrawn every second, so a long file or a matching stage visibly isn't stuck.
     // The line is rebuilt on every redraw, so its rates stay current between events.
     let lastLine: (() => string) | undefined;
-    const fit = (s: string) => (s.length > cols ? s.slice(0, cols) : s);
+    // Cut to the terminal's width as it is now (the window may have been resized), counting
+    // screen columns: a line that wraps would leave a stale copy above on every redraw.
+    const fit = (s: string) => fitWidth(s, (process.stdout.columns || 80) - 1);
 
     // While files are analysed, a terminal also shows a progress bar on the line below:
     // bytes analysed of the bytes this run has to analyse (cached files left out).

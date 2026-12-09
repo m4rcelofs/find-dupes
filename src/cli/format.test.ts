@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatBytes, formatRate, formatElapsed, formatBar } from './format.js';
+import { formatBytes, formatRate, formatElapsed, formatBar, fitWidth } from './format.js';
 
 describe('formatBytes', () => {
   it('formats decimal units', () => {
@@ -47,5 +47,23 @@ describe('formatBar', () => {
   it('copes with nothing to do and with overshoot', () => {
     expect(formatBar(0, 0, 4)).toBe('████');
     expect(formatBar(150, 100, 4)).toBe('████');
+  });
+});
+
+describe('fitWidth', () => {
+  it('leaves short lines alone', () => {
+    expect(fitWidth('abc', 10)).toBe('abc');
+  });
+
+  it('cuts by screen columns, counting wide characters as two', () => {
+    expect(fitWidth('abcdef', 4)).toBe('abcd');
+    expect(fitWidth('ab日本語', 5)).toBe('ab日'); // 日 is 2 columns; 本 would make 6
+    expect(fitWidth('a🎬b', 3)).toBe('a🎬');
+  });
+
+  it('counts combining accents (as in macOS file names) as zero columns', () => {
+    const nfd = 'cafés';
+    expect(fitWidth(nfd, 5)).toBe(nfd);
+    expect(fitWidth(nfd, 4)).toBe('café');
   });
 });
