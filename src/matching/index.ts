@@ -61,7 +61,7 @@ export const VIDEO_INDEX: IndexConfig = {
 };
 
 export const AUDIO_INDEX: IndexConfig = {
-  tables: 4, bitsPerKey: 22, subsample: 8, bucketMs: 1000, maxRun: 200, maxRunFiles: 50,
+  tables: 4, bitsPerKey: 26, subsample: 8, bucketMs: 1000, maxRun: 200, maxRunFiles: 50,
   minVotes: 6, minVoteFraction: 0.25, mirror: false, maxCandidatesPerFile: 50,
 };
 
