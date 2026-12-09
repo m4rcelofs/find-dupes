@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { createCacheStore } from '../cache/cacheStore.js';
 import { createExactHashStrategy } from '../strategies/exactHash.js';
 import { runScan } from './scanner.js';
-import type { Strategy } from '../types.js';
+import type { Strategy, Sequence } from '../types.js';
+import { randomVideo, cutVideo } from '../matching/testSequences.js';
 
 const FIXTURES = join(import.meta.dirname, '../strategies/fixtures');
 
@@ -205,6 +206,43 @@ describe('strategy versions, shared context, sequences and jobs', () => {
     });
     await runScan({ rootDir: root, store, strategies: [slow], thresholds: {}, onProgress: () => {}, jobs: 3 });
     expect(peak).toBe(3);
+    store.close();
+  });
+});
+
+describe('sequence matching during a scan', () => {
+  it('stores contains groups with relation details for sequence strategies', async () => {
+    for (const n of ['film', 'clip', 'other']) copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, `${n}.jpg`));
+    const film = randomVideo(300, 1);
+    const seqs: Record<string, Sequence> = {
+      film,
+      clip: cutVideo(film, { from: 100, to: 130, noise: 1 }),
+      other: randomVideo(300, 2),
+    };
+    const fakeVideoSequence: Strategy = {
+      name: 'videoSequence',
+      supportedMimeTypes: ['image/*'],
+      analyze: async (f) => {
+        const name = f.path.split('/').pop()!.replace('.jpg', '');
+        return { fingerprint: name, sequence: seqs[name] };
+      },
+    };
+    const store = createCacheStore(dbPath, root);
+    const events: string[] = [];
+    await runScan({
+      rootDir: root, store, strategies: [fakeVideoSequence], thresholds: {},
+      onProgress: (e) => { if (e.type === 'matching') events.push(e.stage); },
+    });
+    const groups = store.getGroupsWithMembers();
+    expect(groups).toHaveLength(1);
+    expect(groups[0].strategy).toBe('sharedVideoParts');
+    expect(groups[0].members.map((m) => m.file.path.split('/').pop()).sort()).toEqual(['clip.jpg', 'film.jpg']);
+    expect(groups[0].details?.relation?.kind).toBe('contains');
+    expect(events).toContain('done');
+
+    // Re-scanning replaces the groups rather than adding to them.
+    await runScan({ rootDir: root, store, strategies: [fakeVideoSequence], thresholds: {}, onProgress: () => {} });
+    expect(store.getGroupsWithMembers()).toHaveLength(1);
     store.close();
   });
 });

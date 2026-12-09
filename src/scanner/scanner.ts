@@ -1,5 +1,6 @@
 import type { Strategy, ScanProgressEvent } from '../types.js';
 import { createMediaContext } from '../media/context.js';
+import { matchSequences, SEQUENCE_STRATEGIES, PROFILES, type MatchTuning } from '../matching/matcher.js';
 import type { CacheStore } from '../cache/cacheStore.js';
 import { walkDirectory } from './fileWalker.js';
 import { groupExact, groupPerceptual } from './grouping.js';
@@ -33,6 +34,8 @@ type ScanOptions = {
   onProgress: (event: ScanProgressEvent) => void;
   /** Files analyzed in parallel. Each runs its own ffmpeg/fpcalc processes. Default 1. */
   jobs?: number;
+  /** Thresholds for sequence matching (videoSequence, audioSequence, semanticVideo). */
+  matchTuning?: MatchTuning;
 };
 
 /**
@@ -61,7 +64,7 @@ export const runPool = async <T>(items: readonly T[], limit: number, worker: (it
  * 4. For each grouping strategy: clear previous groups, cluster current fingerprints,
  *    insert groups and members with quality scores.
  */
-export const runScan = async ({ rootDir, store, strategies, thresholds, force = false, onProgress, jobs = 1 }: ScanOptions): Promise<void> => {
+export const runScan = async ({ rootDir, store, strategies, thresholds, force = false, onProgress, jobs = 1, matchTuning = {} }: ScanOptions): Promise<void> => {
   // Step 1: Walk directory and collect all live files
   const liveFiles: Array<{ path: string; size: number; mtime: number; mimeType: string }> = [];
   let ignoredDirs = 0;
@@ -164,6 +167,30 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
         );
         store.insertMatchGroupMember(groupId, fileId, qualityScore);
       }
+    }
+  }
+
+  // Sequence strategies: matched as time series, producing duplicate clusters and
+  // contains/overlap pairs with their aligned segments.
+  const qualityOf = (fileId: number) => {
+    const file = allFilesMap.get(fileId);
+    return computeQualityScore(allMetadataMap.get(fileId)?.metadata ?? {}, file?.mimeType ?? '', file?.size ?? 0, file?.path ?? '');
+  };
+  for (const strategy of strategies) {
+    const kind = SEQUENCE_STRATEGIES[strategy.name];
+    if (!kind) continue;
+    const profile = PROFILES[kind];
+    store.clearMatchGroupsForStrategy(profile.strategy);
+    store.clearMatchGroupsForStrategy(profile.partsStrategy);
+    const { groups } = matchSequences(
+      { iterate: (k) => store.iterateSequences(k), get: (id, k) => store.getSequence(id, k) },
+      kind,
+      matchTuning,
+      (stage, s) => onProgress({ type: 'matching', kind, stage, files: s.files, candidates: s.candidates, done: s.done, relations: s.relations }),
+    );
+    for (const g of groups) {
+      const groupId = store.insertMatchGroup(g.strategy, g.representative, g.similarity, g.details);
+      for (const fileId of g.fileIds) store.insertMatchGroupMember(groupId, fileId, qualityOf(fileId));
     }
   }
 

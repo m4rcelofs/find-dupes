@@ -1,0 +1,78 @@
+import { it, expect, describe } from 'vitest';
+import { alignPair, unionLength, VIDEO_ALIGN, AUDIO_ALIGN } from './align.js';
+import { randomVideo, cutVideo, randomAudio, cutAudio, joinSequences, AUDIO_STEP } from './testSequences.js';
+
+const film = randomVideo(300, 1); // 600 s, a sample every 2 s
+
+describe('video alignment', () => {
+  it('locates a jittered, noisy clip and covers all of it', () => {
+    const clip = cutVideo(film, { from: 100, to: 130, noise: 2, jitterMs: 500 });
+    const r = alignPair(film, clip, [199_000], false, VIDEO_ALIGN)!;
+    expect(Math.abs(r.offsetMs - 200_000)).toBeLessThanOrEqual(500);
+    expect(r.segments).toHaveLength(1);
+    const [s] = r.segments;
+    expect(s.bStart).toBe(0);
+    expect(s.bEnd).toBeGreaterThanOrEqual(clip.durationMs - 500);
+    expect(Math.abs(s.aStart - 200_000)).toBeLessThanOrEqual(500);
+  });
+
+  it('matches a mirrored copy only when told it is mirrored', () => {
+    const flipped = cutVideo(film, { from: 0, to: 300, mirror: true });
+    expect(alignPair(film, flipped, [0], true, VIDEO_ALIGN)!.segments[0].bEnd).toBeGreaterThan(590_000);
+    expect(alignPair(film, flipped, [0], false, VIDEO_ALIGN)).toBeUndefined();
+  });
+
+  it('rejects unrelated video', () => {
+    expect(alignPair(film, randomVideo(300, 2), [0, 50_000], false, VIDEO_ALIGN)).toBeUndefined();
+  });
+
+  it('splits around a replaced middle section that keeps the timing', () => {
+    const edited = joinSequences([
+      cutVideo(film, { from: 0, to: 50 }),
+      randomVideo(40, 77),
+      cutVideo(film, { from: 90, to: 150 }),
+    ]);
+    const r = alignPair(film, edited, [0], false, VIDEO_ALIGN)!;
+    expect(r.segments.map((s) => [s.bStart, s.bEnd])).toEqual([[0, 100_000], [180_000, 300_000]]);
+  });
+
+  it('collects segments from a second offset when one file reuses two parts', () => {
+    const reuse = joinSequences([cutVideo(film, { from: 20, to: 60 }), cutVideo(film, { from: 200, to: 240 })]);
+    const r = alignPair(film, reuse, [40_000, 320_000], false, VIDEO_ALIGN)!;
+    expect(r.segments.map((s) => [s.bStart, s.aStart])).toEqual([[0, 40_000], [80_000, 400_000]]);
+  });
+});
+
+describe('audio alignment', () => {
+  const song = randomAudio(5000, 3);
+
+  it('finds a clip with noisy values', () => {
+    const clip = cutAudio(song, 2000, 2500, 4, 0.6);
+    const r = alignPair(song, clip, [2000 * AUDIO_STEP + 600], false, AUDIO_ALIGN)!;
+    expect(r.offsetMs).toBe(2000 * AUDIO_STEP);
+    expect(r.segments).toHaveLength(1);
+    expect(unionLength(r.segments.map((s) => [s.bStart, s.bEnd]))).toBeGreaterThan(0.95 * clip.durationMs);
+  });
+
+  it('rejects unrelated audio', () => {
+    expect(alignPair(song, randomAudio(1000, 9), [0], false, AUDIO_ALIGN)).toBeUndefined();
+  });
+});
+
+describe('unionLength', () => {
+  it('merges overlapping intervals', () => {
+    expect(unionLength([[0, 10], [5, 20], [30, 40], [35, 36]])).toBe(30);
+    expect(unionLength([])).toBe(0);
+  });
+});
+
+describe('audio tail', () => {
+  it("covers the seconds after a file's last Chromaprint value", () => {
+    const song = randomAudio(2000, 11);
+    const clip = cutAudio(song, 500, 600);
+    // The real file runs 2.1 s past its last value, as fpcalc output does.
+    clip.durationMs = 100 * AUDIO_STEP + 2100;
+    const r = alignPair(song, clip, [500 * AUDIO_STEP], false, AUDIO_ALIGN)!;
+    expect(r.segments.at(-1)!.bEnd).toBe(clip.durationMs);
+  });
+});

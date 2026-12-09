@@ -83,6 +83,12 @@ program
         writeLine(`[${event.current}/${event.total}] ${event.path}`);
       } else if (event.type === 'grouping') {
         writeLine('Grouping…');
+      } else if (event.type === 'matching') {
+        const what = `Matching ${event.kind} sequences`;
+        if (event.stage === 'indexing') writeLine(`${what}: indexing…`);
+        else if (event.stage === 'candidates') writeLine(`${what}: ${event.files} files, ${event.candidates} candidate pairs`);
+        else if (event.stage === 'aligning') writeLine(`${what}: verifying ${event.done}/${event.candidates} pairs`);
+        else writeLine(`${what}: ${event.relations} relation(s) found`);
       } else if (event.type === 'error') {
         if (opts.verbose) {
           process.stderr.write(`\nError [${event.strategy}] ${event.path}: ${event.message}\n`);

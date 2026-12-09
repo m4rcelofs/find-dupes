@@ -138,6 +138,8 @@ export type GroupDetails = {
   /** Per-file offsets (ms) that line the copies up for synced playback, keyed by file id. */
   offsets?: Record<string, number>;
   mirrored?: boolean;
+  /** Members that are mirror images relative to the first member's orientation. */
+  mirroredFileIds?: number[];
   metrics?: PairMetrics[];
 };
 
@@ -174,5 +176,6 @@ export type ReportAction = {
 export type ScanProgressEvent =
   | { type: 'file'; path: string; current: number; total?: number }
   | { type: 'grouping' }
+  | { type: 'matching'; kind: string; stage: string; files?: number; candidates?: number; done?: number; relations?: number }
   | { type: 'error'; path: string; strategy: string; message: string }
   | { type: 'groups'; count: number; fileCount: number; totalFiles: number; skipped: number; errors: number; ignoredDirs: number; ignoredFiles: number };
