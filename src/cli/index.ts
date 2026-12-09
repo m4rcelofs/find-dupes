@@ -121,7 +121,8 @@ program
     // Its first line starts with the time since the scan began. While files are analysed:
     //
     //   1m 05s 231 MB/s (copy) · 206 MB/s (scan)
-    //   ██████████████▌░░░░░░░░░░░░░░░ 48% · 12 GB of 25 GB · 1m 10s left
+    //   ██████████████▌░░░░░░░░░░░░░░░ 48%
+    //   12 GB of 25 GB · 1m 10s left
     //   [3/40] /Volumes/Movies/film.mkv
     //
     // Logs (not a terminal) get one plain line per update instead.
@@ -131,15 +132,16 @@ program
     // Bytes analysed of the bytes this run has to analyse (cached files left out).
     let plan: { bytes: number; at: number } | undefined;
     let doneBytes = 0;
-    const barLine = (): string | undefined => {
-      if (!plan) return undefined;
+    /** The bar with its percentage, then size done and time left. */
+    const barLines = (): string[] => {
+      if (!plan) return [];
       const pct = plan.bytes > 0 ? Math.floor((doneBytes / plan.bytes) * 100) : 100;
       const elapsed = Date.now() - plan.at;
       // Remaining time at the average speed so far; unknown until a file has finished.
       const eta = doneBytes > 0 && doneBytes < plan.bytes
         ? ` · ${formatElapsed(((plan.bytes - doneBytes) / doneBytes) * elapsed)} left`
         : '';
-      return `${formatBar(doneBytes, plan.bytes, 30)} ${pct}% · ${formatBytes(doneBytes)} of ${formatBytes(plan.bytes)}${eta}`;
+      return [`${formatBar(doneBytes, plan.bytes, 30)} ${pct}%`, `${formatBytes(doneBytes)} of ${formatBytes(plan.bytes)}${eta}`];
     };
 
     const width = () => process.stdout.columns || 80;
@@ -199,8 +201,7 @@ program
           // Average over the run so far; it settles once a few files have finished.
           const scan = `${formatRate(scannedBytes, Date.now() - startedAt) || '–'} (scan)`;
           const speeds = stager ? `${copyRate() || '–'} (copy) · ${scan}` : scan;
-          const bar = isTTY ? barLine() : undefined;
-          return [speeds, ...(bar ? [bar] : []), `[${current}/${total}] ${path}`];
+          return [speeds, ...(isTTY ? barLines() : []), `[${current}/${total}] ${path}`];
         });
       } else if (event.type === 'planned') {
         if (event.files > 0) plan = { bytes: event.bytes, at: Date.now() };
