@@ -169,7 +169,7 @@ program
 
     const volume = await describeVolume(absRoot);
     if (volume?.network) {
-      console.log(`Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}): speed depends on the network.`);
+      console.log(`Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}).`);
     }
 
     try {
