@@ -46,6 +46,19 @@ describe('audioSequence strategy', () => {
     expect(await s.analyze({ path: '/v.mp4', mimeType: 'video/mp4' })).toEqual({ fingerprint: 'no-audio' });
   });
 
+  it('returns no-audio when the audio is too short to fingerprint', async () => {
+    const s = createAudioSequenceStrategy({
+      probe: withAudio,
+      fpcalc: async () => { throw new Error('fpcalc exited with code 2: ERROR: Empty fingerprint'); },
+    });
+    expect(await s.analyze({ path: '/v.mp4', mimeType: 'video/mp4' })).toEqual({ fingerprint: 'no-audio' });
+  });
+
+  it('still fails on other fpcalc errors', async () => {
+    const s = createAudioSequenceStrategy({ probe: withAudio, fpcalc: async () => { throw new Error('fpcalc: not found'); } });
+    await expect(s.analyze({ path: '/v.mp4', mimeType: 'video/mp4' })).rejects.toThrow('not found');
+  });
+
   it('stores the full fingerprint as a sequence', async () => {
     const s = createAudioSequenceStrategy({ probe: withAudio, fpcalc: async () => Uint32Array.from({ length: 1000 }, (_, i) => i + 1) });
     const r = await s.analyze({ path: '/v.mp4', mimeType: 'video/mp4' });

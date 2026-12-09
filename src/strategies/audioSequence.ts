@@ -37,8 +37,8 @@ export const fullChromaprint = (path: string, ctx: MediaContext | undefined, fpc
  * ~0.124 s, kept as a time series so matching can find shared stretches of audio at any
  * offset — a clip cut from a film, the same episode with a different intro, a re-edit.
  *
- * Requires `fpcalc` on $PATH. Files without an audio stream get a `no-audio` result rather
- * than an error.
+ * Requires `fpcalc` on $PATH. Files without an audio stream, or with too little audio to
+ * fingerprint, get a `no-audio` result rather than an error.
  */
 export const createAudioSequenceStrategy = (
   { fpcalc = runFpcalcFull, probe = probeMedia }: { fpcalc?: FpcalcFn; probe?: (path: string) => Promise<ProbeData> } = {},
@@ -51,7 +51,15 @@ export const createAudioSequenceStrategy = (
     const probed = await memo(ctx, 'probe', () => probe(file.path));
     if (!probed.streams.some((s) => s.codec_type === 'audio')) return { fingerprint: 'no-audio' };
     const duration = probeDuration(probed);
-    const values = await fullChromaprint(file.path, ctx, fpcalc, duration);
+    let values: Uint32Array;
+    try {
+      values = await fullChromaprint(file.path, ctx, fpcalc, duration);
+    } catch (err) {
+      // Under ~3 s of sound fpcalc has nothing to fingerprint: not an error, just no audio
+      // to match (and cached as such, so it is not retried on every scan).
+      if (err instanceof Error && /Empty fingerprint/i.test(err.message)) return { fingerprint: 'no-audio' };
+      throw err;
+    }
     const sequence = sequenceFromChromaprint(values, (duration ?? 0) * 1000);
     const digest = createHash('md5').update(Buffer.from(values.buffer, values.byteOffset, values.byteLength)).digest('hex').slice(0, 16);
     return { fingerprint: `${values.length}:${digest}`, sequence };
