@@ -230,9 +230,8 @@
   <div class="group-actions">
     <button class="skip" onclick={onSkip}>Skip (s)</button>
     <button class="keep-all" onclick={onKeepAll}>Keep All (k)</button>
-    {#if !isExact}
-      <button class="confirm" disabled={!hasDecisions} onclick={onSubmit}>Confirm (Enter)</button>
-    {/if}
+    <!-- Exact groups too: Keep there saves at once, but a Delete click needs confirming. -->
+    <button class="confirm" disabled={!hasDecisions} onclick={onSubmit}>Confirm (Enter)</button>
   </div>
 </div>
 
