@@ -1,5 +1,6 @@
 <script lang="ts">
   import { mediaUrl } from './api.js';
+  import { formatDuration, videoChips, infoRows } from './describe.js';
   import type { MemberWithFile } from '../../../../types.js';
 
   type Props = {
@@ -24,12 +25,8 @@
   const formatSize = (bytes: number) =>
     bytes > 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${(bytes / 1000).toFixed(0)} KB`;
 
-  const formatDuration = (secs?: number) => {
-    if (!secs) return null;
-    const m = Math.floor(secs / 60);
-    const s = Math.floor(secs % 60);
-    return `${m}:${s.toString().padStart(2, '0')}`;
-  };
+  const chips = $derived(videoChips(member.metadata));
+  const details = $derived(infoRows(member.metadata));
 
   const isVideo = $derived(member.file.mimeType.startsWith('video/'));
   const src = $derived(mediaUrl(member.file.path));
@@ -82,6 +79,9 @@
           {#if member.metadata?.width && member.metadata?.height}
             <div class="info-row"><span>Dimensions</span><span>{member.metadata.width}×{member.metadata.height}</span></div>
           {/if}
+          {#each details as [label, value] (label)}
+            <div class="info-row"><span>{label}</span><span>{value}</span></div>
+          {/each}
           <div class="info-row"><span>Size</span><span>{formatSize(member.file.size)}</span></div>
           <div class="info-row"><span>Quality score</span><span>{member.qualityScore.toFixed(0)}</span></div>
           {#if displayFingerprint}
@@ -103,6 +103,11 @@
         <li>{formatDuration(member.metadata.duration)}</li>
       {/if}
     </ul>
+    {#if chips.length}
+      <ul class="chips">
+        {#each chips as chip (chip)}<li>{chip}</li>{/each}
+      </ul>
+    {/if}
   </div>
 
   <div class="actions">
@@ -147,6 +152,8 @@
   .mono { font-family: monospace; }
   .path { display: block; margin: 0.4rem 0; color: #88aaff; text-decoration: none; word-break: break-all; }
   ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.4rem; opacity: 0.7; }
+  ul.chips { margin-top: 0.3rem; opacity: 0.85; font-size: 0.8em; }
+  ul.chips li { border: 1px solid #444; border-radius: 3px; padding: 0 0.3rem; }
   .actions { display: flex; gap: 0.5rem; padding: 0.5rem 0.75rem; border-top: 1px solid #222; }
   .keep-btn, .del-btn { flex: 1; padding: 0.4rem; border: 1px solid #444; background: transparent; color: #ccc; border-radius: 4px; cursor: pointer; }
   .keep-btn.active { background: #2a6; border-color: #2a6; color: white; }
