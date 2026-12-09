@@ -30,3 +30,26 @@ it('falls back to file size for video when dimensions or bitrate is missing', ()
   expect(bySize).toBe(500_000);
   expect(bigger).toBe(1_000_000);
 });
+
+it('does not let an upscaled copy beat the real thing it was made from', () => {
+  const real1080 = computeQualityScore({ width: 1920, height: 1080, bitrate: 8_000_000 }, 'video/mp4', 1);
+  const fake4k = computeQualityScore({ width: 3840, height: 2160, bitrate: 16_000_000, nativeHeightEstimate: 720 }, 'video/mp4', 1);
+  expect(real1080).toBeGreaterThan(fake4k);
+});
+
+it('ignores black bars and credits efficient codecs', () => {
+  const letterboxed = computeQualityScore({ width: 1920, height: 1080, effectiveWidth: 1920, effectiveHeight: 800, bitrate: 5_000_000 }, 'video/mp4', 1);
+  const full = computeQualityScore({ width: 1920, height: 1080, bitrate: 5_000_000 }, 'video/mp4', 1);
+  expect(full).toBeGreaterThan(letterboxed);
+  const hevc = computeQualityScore({ width: 1920, height: 1080, bitrate: 4_000_000, videoCodec: 'hevc' }, 'video/mp4', 1);
+  const h264 = computeQualityScore({ width: 1920, height: 1080, bitrate: 5_000_000, videoCodec: 'h264' }, 'video/mp4', 1);
+  expect(hevc).toBeGreaterThan(h264);
+});
+
+it('prefers the video stream bitrate and rewards HDR', () => {
+  const sdr = computeQualityScore({ width: 3840, height: 2160, bitrate: 20_000_000 }, 'video/mp4', 1);
+  const hdr = computeQualityScore({ width: 3840, height: 2160, bitrate: 20_000_000, hdr: 'PQ', bitDepth: 10 }, 'video/mp4', 1);
+  expect(hdr).toBeGreaterThan(sdr);
+  const withVideoRate = computeQualityScore({ width: 10, height: 10, bitrate: 1000, videoBitrate: 500 }, 'video/mp4', 1);
+  expect(withVideoRate).toBe(10 * 10 * 500);
+});

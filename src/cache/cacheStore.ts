@@ -349,11 +349,12 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
       const members = db.prepare(`
         SELECT mgm.id as mgm_id, mgm.group_id, mgm.file_id, mgm.quality_score,
                f.path, f.size, f.mtime, f.mime_type, f.scanned_at, f.deleted,
-               md.metadata_json, sr.fingerprint
+               md.metadata_json, vq.metadata_json AS quality_json, sr.fingerprint
         FROM match_group_members mgm
         JOIN files f ON f.id = mgm.file_id
         LEFT JOIN strategy_results sr ON sr.file_id = mgm.file_id AND sr.strategy = ?
         LEFT JOIN strategy_results md ON md.file_id = mgm.file_id AND md.strategy = 'metadata'
+        LEFT JOIN strategy_results vq ON vq.file_id = mgm.file_id AND vq.strategy = 'videoQuality'
         WHERE mgm.group_id = ?
         ORDER BY mgm.quality_score DESC
       `).all(g.strategy, g.id) as Array<Record<string, unknown> & { mgm_id: number }>;
@@ -379,7 +380,9 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
             scannedAt: m.scanned_at as number,
             deleted: (m.deleted as number) === 1,
           },
-          metadata: m.metadata_json ? JSON.parse(m.metadata_json as string) as FileMetadata : undefined,
+          metadata: m.metadata_json || m.quality_json
+            ? { ...JSON.parse((m.metadata_json as string) || '{}'), ...JSON.parse((m.quality_json as string) || '{}') } as FileMetadata
+            : undefined,
           fingerprint: m.fingerprint as string | undefined,
           priorDecision: priorByFileId.get(m.file_id as number),
         })),

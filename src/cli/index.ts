@@ -88,6 +88,8 @@ program
         if (event.stage === 'indexing') writeLine(`${what}: indexing…`);
         else if (event.stage === 'candidates') writeLine(`${what}: ${event.files} files, ${event.candidates} candidate pairs`);
         else if (event.stage === 'aligning') writeLine(`${what}: verifying ${event.done}/${event.candidates} pairs`);
+        else if (event.stage === 'comparing') writeLine(`Comparing copies' quality: group ${event.done}/${event.candidates}`);
+        else if (event.stage === 'compared') writeLine(`Compared quality: ${event.done} measured, ${event.candidates} cached, ${event.relations} skipped (budget)`);
         else writeLine(`${what}: ${event.relations} relation(s) found`);
       } else if (event.type === 'error') {
         if (opts.verbose) {

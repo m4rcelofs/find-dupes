@@ -1,6 +1,8 @@
 import type { Strategy, ScanProgressEvent } from '../types.js';
 import { createMediaContext } from '../media/context.js';
 import { matchSequences, SEQUENCE_STRATEGIES, PROFILES, type MatchTuning } from '../matching/matcher.js';
+import { compareGroup, type CompareContext, type CompareResult } from '../matching/compare.js';
+import type { GroupSpec } from '../matching/relations.js';
 import type { CacheStore } from '../cache/cacheStore.js';
 import { walkDirectory } from './fileWalker.js';
 import { groupExact, groupPerceptual } from './grouping.js';
@@ -36,6 +38,11 @@ type ScanOptions = {
   jobs?: number;
   /** Thresholds for sequence matching (videoSequence, audioSequence, semanticVideo). */
   matchTuning?: MatchTuning;
+  /**
+   * Measure SSIM (and VMAF) between aligned copies in video sequence groups, for at most
+   * `budgetMinutes` of wall-clock time. Off when absent.
+   */
+  compare?: { vmaf: boolean; budgetMinutes: number };
 };
 
 /**
@@ -64,7 +71,7 @@ export const runPool = async <T>(items: readonly T[], limit: number, worker: (it
  * 4. For each grouping strategy: clear previous groups, cluster current fingerprints,
  *    insert groups and members with quality scores.
  */
-export const runScan = async ({ rootDir, store, strategies, thresholds, force = false, onProgress, jobs = 1, matchTuning = {} }: ScanOptions): Promise<void> => {
+export const runScan = async ({ rootDir, store, strategies, thresholds, force = false, onProgress, jobs = 1, matchTuning = {}, compare }: ScanOptions): Promise<void> => {
   // Step 1: Walk directory and collect all live files
   const liveFiles: Array<{ path: string; size: number; mtime: number; mimeType: string }> = [];
   let ignoredDirs = 0;
@@ -131,7 +138,12 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
 
   // Pre-load all files and metadata once to avoid per-file DB queries in the insertion loop.
   const allFilesMap = new Map(store.getAllFiles().map((f) => [f.id, f]));
+  // Metadata plus picture analysis (videoQuality), merged per file.
   const allMetadataMap = new Map(store.getAllStrategyResults('metadata').map((r) => [r.fileId, r]));
+  for (const r of store.getAllStrategyResults('videoQuality')) {
+    const base = allMetadataMap.get(r.fileId);
+    allMetadataMap.set(r.fileId, { ...r, ...base, metadata: { ...(base?.metadata ?? {}), ...r.metadata } });
+  }
   const liveFileIds = new Set([...allFilesMap.values()].filter((f) => !f.deleted).map((f) => f.id));
 
   const groupingStrategies = strategies.filter((s) => GROUPING_STRATEGY_NAMES.has(s.name));
@@ -188,9 +200,36 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
       matchTuning,
       (stage, s) => onProgress({ type: 'matching', kind, stage, files: s.files, candidates: s.candidates, done: s.done, relations: s.relations }),
     );
+    // Measured comparison of aligned copies, biggest groups (by bytes) first, within budget.
+    const preferred = new Map<GroupSpec, number>();
+    if (compare && kind === 'video' && groups.length) {
+      const bytes = (g: GroupSpec) => g.fileIds.reduce((sum, id) => sum + (allFilesMap.get(id)?.size ?? 0), 0);
+      const ordered = [...groups].sort((x, y) => bytes(y) - bytes(x));
+      const tally: CompareResult = { measured: 0, cached: 0, skipped: 0, failed: 0 };
+      const ctx: CompareContext = {
+        files: allFilesMap,
+        metadata: new Map([...allMetadataMap].map(([id, r]) => [id, r.metadata])),
+        qualityOf,
+        getCached: (a, b) => store.getPairMetrics(a, b),
+        putCached: (m) => store.upsertPairMetrics(m),
+        vmaf: compare.vmaf,
+        deadline: Date.now() + compare.budgetMinutes * 60_000,
+      };
+      for (const [i, g] of ordered.entries()) {
+        onProgress({ type: 'matching', kind, stage: 'comparing', done: i, candidates: ordered.length });
+        const best = await compareGroup(g, ctx, tally);
+        if (best !== undefined) preferred.set(g, best);
+      }
+      onProgress({ type: 'matching', kind, stage: 'compared', done: tally.measured, candidates: tally.cached, relations: tally.skipped });
+    }
+
     for (const g of groups) {
       const groupId = store.insertMatchGroup(g.strategy, g.representative, g.similarity, g.details);
-      for (const fileId of g.fileIds) store.insertMatchGroupMember(groupId, fileId, qualityOf(fileId));
+      const scores = new Map(g.fileIds.map((id) => [id, qualityOf(id)]));
+      const pick = preferred.get(g);
+      // A smaller copy measured as identical to the best one goes to the top.
+      if (pick !== undefined) scores.set(pick, Math.max(...scores.values()) * 1.0001 + 1);
+      for (const fileId of g.fileIds) store.insertMatchGroupMember(groupId, fileId, scores.get(fileId)!);
     }
   }
 
