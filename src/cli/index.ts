@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError } from 'commander';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createCacheStore, readStoredRoot } from '../cache/cacheStore.js';
 import { createExactHashStrategy } from '../strategies/exactHash.js';
 import { createMetadataStrategy } from '../strategies/metadata.js';
@@ -11,13 +11,15 @@ import { createAudioSequenceStrategy } from '../strategies/audioSequence.js';
 import { createVideoSequenceStrategy } from '../strategies/videoSequence.js';
 import { createVideoQualityStrategy } from '../strategies/videoQuality.js';
 import { createSemanticVideoStrategy } from '../strategies/semanticVideo.js';
-import { cpus } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
+import { mkdirSync, statfsSync } from 'node:fs';
 import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
 import { formatBytes, formatRate, formatElapsed } from './format.js';
 import { describeVolume } from '../scanner/volume.js';
+import { createStager, type Stager } from '../scanner/staging.js';
 
 const intIn = (min: number, max: number) => (v: string): number => {
   const n = Number(v);
@@ -87,13 +89,16 @@ program
   .option('--compare-budget <minutes>', 'Time spent measuring SSIM/VMAF between aligned copies (quality strategy)', intIn(0, 100_000), 60)
   .option('--no-vmaf', 'Measure SSIM only (faster) when comparing copies')
   .option('--jobs <n>', 'Files analyzed in parallel', intIn(1, 256), Math.max(2, Math.floor(cpus().length / 2)))
+  .option('--stage', 'Copy each file from a network share to a local folder once, and analyse the copy', false)
+  .option('--stage-dir <path>', 'Where --stage puts its copies (a find-dupes-staging-* folder inside it, removed afterwards)', join(tmpdir(), 'find-dupes'))
+  .option('--stage-max <GB>', 'Most data --stage keeps copied at once; bigger files are read in place', floatIn(0.1, 100_000), 20)
   .option('--db <path>', 'SQLite database path (default: <root-dir>/.find-dupes.db)')
   .option('--force', 'Ignore cached fingerprints and re-run all strategies on every file', false)
   .option('--verbose', 'Print details for each fingerprint error', false)
   .action(async (rootDir: string, opts: {
     strategies: string; imageThreshold: number; videoThreshold: number; audioThreshold: number; db?: string; force: boolean; verbose: boolean;
     sequenceDistance: number; semanticDistance: number; audioErrorRate: number; commonMinFiles: number; overlapMin: number;
-    compareBudget: number; vmaf: boolean; jobs: number;
+    compareBudget: number; vmaf: boolean; jobs: number; stage: boolean; stageDir: string; stageMax: number;
   }) => {
     const absRoot = resolve(rootDir);
     const dbPath = opts.db ?? `${absRoot}/.find-dupes.db`;
@@ -168,8 +173,29 @@ program
     };
 
     const volume = await describeVolume(absRoot);
-    if (volume?.network) {
-      console.log(`Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}).`);
+    const share = volume?.network ? `Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}).` : '';
+
+    // --stage: copy each file locally once. Pointless on a local disk; when the volume type
+    // is unknown, trust the flag.
+    let stager: Stager | undefined;
+    if (opts.stage && volume && !volume.network) {
+      console.log(`--stage ignored: ${absRoot} is on a local disk.`);
+    } else if (opts.stage) {
+      const stageDir = resolve(opts.stageDir);
+      mkdirSync(stageDir, { recursive: true });
+      // Keep 2 GB free on the staging disk whatever the budget says.
+      const { bavail, bsize } = statfsSync(stageDir);
+      const maxBytes = Math.min(opts.stageMax * 1e9, Number(bavail) * Number(bsize) - 2e9);
+      if (maxBytes <= 0) {
+        program.error(`Not enough free space in ${stageDir} for --stage.`);
+      }
+      stager = await createStager({ dir: stageDir, maxBytes });
+      // Ctrl-C skips the finally below: remove the copies on the way out.
+      const s = stager;
+      process.once('SIGINT', () => { s.closeSync(); process.exit(130); });
+      console.log(`${share ? `${share} ` : ''}Copying each file to ${stager.sessionDir} first (up to ${formatBytes(maxBytes)} at a time).`);
+    } else if (share) {
+      console.log(`${share} Add --stage to copy each file locally once instead of reading it several times over the network.`);
     }
 
     try {
@@ -184,8 +210,10 @@ program
           overlapMinSeconds: opts.overlapMin,
         },
         compare: quality && opts.compareBudget > 0 ? { vmaf: opts.vmaf, budgetMinutes: opts.compareBudget } : undefined,
+        stager,
       });
     } finally {
+      await stager?.close();
       clearInterval(ticker);
       store.close();
     }

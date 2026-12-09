@@ -44,6 +44,7 @@ export const createAudioSequenceStrategy = (
   { fpcalc = runFpcalcFull, probe = probeMedia }: { fpcalc?: FpcalcFn; probe?: (path: string) => Promise<ProbeData> } = {},
 ): Strategy => ({
   name: 'audioSequence',
+  readsWholeFile: true,
   version: 1,
   supportedMimeTypes: ['video/*'],
 

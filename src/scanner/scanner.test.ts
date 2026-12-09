@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, copyFileSync, mkdirSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync, copyFileSync, mkdirSync, statSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCacheStore } from '../cache/cacheStore.js';
 import { createExactHashStrategy } from '../strategies/exactHash.js';
 import { runScan } from './scanner.js';
+import { createStager } from './staging.js';
 import type { Strategy, Sequence, ScanProgressEvent } from '../types.js';
 import { randomVideo, cutVideo } from '../matching/testSequences.js';
 
@@ -270,5 +271,55 @@ describe('sequence matching during a scan', () => {
     await runScan({ rootDir: root, store, strategies: [fakeVideoSequence], thresholds: {}, onProgress: () => {} });
     expect(store.getGroupsWithMembers()).toHaveLength(1);
     store.close();
+  });
+});
+
+describe('local staging', () => {
+  const recorder = (name: string, readsWholeFile: boolean, seen: string[]): Strategy => ({
+    name,
+    supportedMimeTypes: ['image/*'],
+    readsWholeFile,
+    analyze: async (f) => {
+      seen.push(f.path);
+      if (f.path.endsWith('b.jpg') || f.path.endsWith('2.jpg')) throw new Error('bad file');
+      return { fingerprint: name };
+    },
+  });
+
+  it('runs strategies on a local copy, reuses its hash, and names the original in errors', async () => {
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'b.jpg'));
+    const stageDir = mkdtempSync(join(tmpdir(), 'find-dupes-stage-'));
+    const stager = await createStager({ dir: stageDir, maxBytes: 1_000_000 });
+    const seen: string[] = [];
+    const errors: string[] = [];
+    const store = createCacheStore(dbPath);
+    await runScan({
+      rootDir: root, store, strategies: [createExactHashStrategy(), recorder('rec', true, seen)], thresholds: {}, stager,
+      onProgress: (e) => { if (e.type === 'error') errors.push(e.path); },
+    });
+    expect(seen).toHaveLength(2);
+    expect(seen.every((p) => p.startsWith(stager.sessionDir))).toBe(true);
+    expect(errors).toEqual([join(root, 'b.jpg')]);
+    // Same hash as reading the file directly: both copies form one exact group.
+    expect(store.getGroupsWithMembers().filter((g) => g.strategy === 'exactHash')).toHaveLength(1);
+    expect(store.getFileByPath(join(root, 'a.jpg'))).toBeTruthy();
+    expect(readdirSync(stager.sessionDir)).toEqual([]);
+    store.close();
+    await stager.close();
+    rmSync(stageDir, { recursive: true, force: true });
+  });
+
+  it('reads in place when no strategy to run reads the whole file', async () => {
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+    const stageDir = mkdtempSync(join(tmpdir(), 'find-dupes-stage-'));
+    const stager = await createStager({ dir: stageDir, maxBytes: 1_000_000 });
+    const seen: string[] = [];
+    const store = createCacheStore(dbPath);
+    await runScan({ rootDir: root, store, strategies: [recorder('light', false, seen)], thresholds: {}, stager, onProgress: () => {} });
+    expect(seen).toEqual([join(root, 'a.jpg')]);
+    store.close();
+    await stager.close();
+    rmSync(stageDir, { recursive: true, force: true });
   });
 });

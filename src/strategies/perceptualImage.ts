@@ -145,6 +145,7 @@ const computePHash = async (imagePath: string): Promise<string> => {
  */
 export const createPerceptualImageStrategy = (): Strategy => ({
   name: 'perceptualImage',
+  readsWholeFile: true,
   supportedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/tiff', 'image/heic', 'image/heif'],
 
   analyze: async (file: Pick<FileInfo, 'path' | 'mimeType'>): Promise<StrategyResult> => ({

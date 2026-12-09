@@ -7,6 +7,8 @@ import type { CacheStore } from '../cache/cacheStore.js';
 import { walkDirectory } from './fileWalker.js';
 import { groupExact, groupPerceptual } from './grouping.js';
 import { computeQualityScore } from './qualityScoring.js';
+import type { Stager, StagedFile } from './staging.js';
+import { SHA256_KEY } from '../strategies/exactHash.js';
 
 /**
  * Strategy names that produce match groups. `metadata` is excluded — it is enrichment-only,
@@ -43,6 +45,11 @@ type ScanOptions = {
    * `budgetMinutes` of wall-clock time. Off when absent.
    */
   compare?: { vmaf: boolean; budgetMinutes: number };
+  /**
+   * Copy each file to a local folder once before analysing it, instead of letting every
+   * tool read it from where it is. For network shares. Off when absent.
+   */
+  stager?: Stager;
 };
 
 /**
@@ -71,7 +78,7 @@ export const runPool = async <T>(items: readonly T[], limit: number, worker: (it
  * 4. For each grouping strategy: clear previous groups, cluster current fingerprints,
  *    insert groups and members with quality scores.
  */
-export const runScan = async ({ rootDir, store, strategies, thresholds, force = false, onProgress, jobs = 1, matchTuning = {}, compare }: ScanOptions): Promise<void> => {
+export const runScan = async ({ rootDir, store, strategies, thresholds, force = false, onProgress, jobs = 1, matchTuning = {}, compare, stager }: ScanOptions): Promise<void> => {
   // Step 1: Walk directory and collect all live files
   const liveFiles: Array<{ path: string; size: number; mtime: number; mimeType: string }> = [];
   let ignoredDirs = 0;
@@ -93,21 +100,45 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   let scannedBytes = 0;
 
   const runStrategies = async (
-    file: { path: string; mimeType: string },
+    file: { path: string; mimeType: string; size: number },
     fileId: number,
     toRun: Strategy[],
   ): Promise<void> => {
     // One context per file: strategies share its ffprobe output, keyframes and audio print.
     const ctx = createMediaContext();
-    for (const strategy of toRun) {
+    const reportError = (strategy: string, err: unknown) => {
+      errors++;
+      onProgress({ type: 'error', path: file.path, strategy, message: err instanceof Error ? err.message : String(err) });
+    };
+
+    // Copy the file locally once when a strategy is about to read all of it; the tools then
+    // read the copy. A failed copy is reported and the file is read in place instead.
+    let staged: StagedFile | null = null;
+    if (stager && toRun.some((s) => s.readsWholeFile)) {
       try {
-        const result = await strategy.analyze(file, ctx);
-        if (result.sequence) store.upsertSequence(fileId, result.sequence);
-        store.upsertStrategyResult(fileId, strategy.name, result.fingerprint, result.metadata ?? {}, strategy.version ?? 1);
+        staged = await stager.stage(file.path, file.size);
       } catch (err) {
-        errors++;
-        onProgress({ type: 'error', path: file.path, strategy: strategy.name, message: err instanceof Error ? err.message : String(err) });
+        reportError('staging', err);
       }
+    }
+    if (staged) {
+      const { sha256 } = staged;
+      void ctx.memo(SHA256_KEY, async () => sha256);
+    }
+    const target = staged ? { ...file, path: staged.path } : file;
+
+    try {
+      for (const strategy of toRun) {
+        try {
+          const result = await strategy.analyze(target, ctx);
+          if (result.sequence) store.upsertSequence(fileId, result.sequence);
+          store.upsertStrategyResult(fileId, strategy.name, result.fingerprint, result.metadata ?? {}, strategy.version ?? 1);
+        } catch (err) {
+          reportError(strategy.name, err);
+        }
+      }
+    } finally {
+      staged?.release();
     }
   };
 

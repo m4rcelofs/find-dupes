@@ -57,6 +57,7 @@ export const createAudioFingerprintStrategy = (
   { runFpcalc, fpcalc = runFpcalcFull }: { runFpcalc?: RunFpcalcFn; fpcalc?: FpcalcFn } = {},
 ): Strategy => ({
   name: 'audioFingerprint',
+  readsWholeFile: true,
   supportedMimeTypes: ['video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/x-matroska', 'video/webm', 'video/mpeg', 'video/x-realmedia', 'video/x-realmedia-vbr'],
 
   analyze: async (file: Pick<FileInfo, 'path' | 'mimeType'>, ctx?: MediaContext): Promise<StrategyResult> => ({

@@ -96,6 +96,7 @@ export const createVideoSequenceStrategy = (
   { sample = sampleFrames, probe = probeMedia }: { sample?: SampleFn; probe?: (path: string) => Promise<ProbeData> } = {},
 ): Strategy => ({
   name: 'videoSequence',
+  readsWholeFile: true,
   version: 1,
   supportedMimeTypes: VIDEO_MIME_TYPES,
 

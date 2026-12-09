@@ -1,0 +1,85 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync, mkdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, extname } from 'node:path';
+import { createHash } from 'node:crypto';
+import { createStager, STAGING_PREFIX } from './staging.js';
+
+let work: string;
+let src: string;
+let stageRoot: string;
+
+const file = (name: string, bytes: number) => {
+  const path = join(src, name);
+  writeFileSync(path, Buffer.alloc(bytes, name));
+  return path;
+};
+
+beforeEach(() => {
+  work = mkdtempSync(join(tmpdir(), 'staging-test-'));
+  src = join(work, 'src');
+  stageRoot = join(work, 'stage');
+  mkdirSync(src);
+});
+afterEach(() => rmSync(work, { recursive: true, force: true }));
+
+describe('createStager', () => {
+  it('copies a file locally, hashing it on the way, and deletes the copy on release', async () => {
+    const original = file('film.mkv', 3_000_000);
+    const stager = await createStager({ dir: stageRoot, maxBytes: 10_000_000, chunkBytes: 1_000_000 });
+    const staged = await stager.stage(original, 3_000_000);
+    expect(staged).not.toBeNull();
+    expect(staged!.path.startsWith(stager.sessionDir)).toBe(true);
+    expect(extname(staged!.path)).toBe('.mkv');
+    expect(readFileSync(staged!.path).equals(readFileSync(original))).toBe(true);
+    expect(staged!.sha256).toBe(createHash('sha256').update(readFileSync(original)).digest('hex'));
+    staged!.release();
+    expect(existsSync(staged!.path)).toBe(false);
+    await stager.close();
+  });
+
+  it('leaves files bigger than the budget to be read in place', async () => {
+    const original = file('huge.mp4', 2000);
+    const stager = await createStager({ dir: stageRoot, maxBytes: 1000 });
+    expect(await stager.stage(original, 2000)).toBeNull();
+    await stager.close();
+  });
+
+  it('waits for space in the budget before copying more', async () => {
+    const a = file('a.mp4', 600);
+    const b = file('b.mp4', 600);
+    const stager = await createStager({ dir: stageRoot, maxBytes: 1000 });
+    const first = await stager.stage(a, 600);
+    let secondDone = false;
+    const second = stager.stage(b, 600).then((s) => { secondDone = true; return s; });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(secondDone).toBe(false);
+    first!.release();
+    const s2 = await second;
+    expect(s2).not.toBeNull();
+    s2!.release();
+    await stager.close();
+  });
+
+  it('removes its own folder on close, and leftovers of killed scans on start, but nothing else', async () => {
+    mkdirSync(join(stageRoot, `${STAGING_PREFIX}stale`), { recursive: true });
+    writeFileSync(join(stageRoot, `${STAGING_PREFIX}stale`, 'x.mp4'), 'x');
+    mkdirSync(join(stageRoot, 'my-stuff'));
+    writeFileSync(join(stageRoot, 'keep.txt'), 'mine');
+
+    const stager = await createStager({ dir: stageRoot, maxBytes: 1000 });
+    expect(readdirSync(stageRoot).sort()).toEqual(['keep.txt', 'my-stuff', stager.sessionDir.split('/').pop()!].sort());
+    await stager.stage(file('a.mp4', 10), 10);
+    await stager.close();
+    expect(readdirSync(stageRoot).sort()).toEqual(['keep.txt', 'my-stuff']);
+  });
+
+  it('rejects a copy that fails, freeing its share of the budget', async () => {
+    const stager = await createStager({ dir: stageRoot, maxBytes: 1000 });
+    await expect(stager.stage(join(src, 'missing.mp4'), 900)).rejects.toThrow();
+    const ok = await stager.stage(file('a.mp4', 900), 900);
+    expect(ok).not.toBeNull();
+    ok!.release();
+    await stager.close();
+  });
+});

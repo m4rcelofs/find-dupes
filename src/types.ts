@@ -83,6 +83,11 @@ export type Strategy = {
    */
   version?: number;
   supportedMimeTypes: string[];
+  /**
+   * True when analysis reads the whole file (hashing, full decode). When the scan stages
+   * files locally, a file is copied only if one of these is about to run.
+   */
+  readsWholeFile?: boolean;
   analyze: (file: Pick<FileInfo, 'path' | 'mimeType'>, ctx?: MediaContext) => Promise<StrategyResult>;
 };
 

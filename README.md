@@ -60,6 +60,9 @@ find-dupes scan /Volumes/Photos
 | `--compare-budget <minutes>` | `60` | Time spent measuring SSIM/VMAF between aligned copies (`quality` strategy). `0` disables |
 | `--no-vmaf` | off | Measure SSIM only when comparing copies (faster) |
 | `--jobs <n>` | half the CPU cores | Files analyzed in parallel |
+| `--stage` | off | Copy each file from a network share to a local folder once, then analyse the copy (see below) |
+| `--stage-dir <path>` | `<system temp>/find-dupes` | Where `--stage` puts its copies |
+| `--stage-max <GB>` | `20` | Most data `--stage` keeps copied at once; bigger files are read in place |
 | `--db <path>` | `<root-dir>/.find-dupes.db` | Path to the SQLite database |
 
 **Examples:**
@@ -207,6 +210,8 @@ scan → review in browser → commit deletes
 ```
 
 When the folder is on a network share (SMB, NFS, AFP or WebDAV on macOS; CIFS, NFS or SSHFS on Linux; a UNC path or mapped network drive on Windows), `scan` says so when it starts.
+
+On a network share, every tool reads each file on its own: hashing, keyframe sampling and the audio fingerprint each read the whole file, in small requests that each wait on the network. `--stage` reads each file once instead, in large sequential chunks, into a local folder; it hashes the file during that copy, and the tools then read the copy. Copies are deleted as soon as a file is done, and the staging folder (a `find-dupes-staging-*` folder inside `--stage-dir`) is removed when the scan ends or is interrupted. Files whose strategies are all cached are not copied. Every byte scanned is written once to the staging disk, so for a large library consider pointing `--stage-dir` at an external SSD. `scan` ignores `--stage` when the folder is on a local disk.
 
 The scan is incremental: if you add files to a directory and re-scan, only the new files are fingerprinted. If you add a new strategy (e.g. you install `fpcalc` later), it will run the new strategy on all files without re-running existing ones.
 
