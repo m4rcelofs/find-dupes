@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createCacheStore } from '../cache/cacheStore.js';
 import { createExactHashStrategy } from '../strategies/exactHash.js';
 import { runScan } from './scanner.js';
+import type { Strategy } from '../types.js';
 
 const FIXTURES = join(import.meta.dirname, '../strategies/fixtures');
 
@@ -126,4 +127,84 @@ it('emits progress events', async () => {
   expect(events).toContain('file');
   expect(events).toContain('groups');
   store.close();
+});
+
+describe('strategy versions, shared context, sequences and jobs', () => {
+  const fakeStrategy = (overrides: Partial<Strategy> = {}): Strategy & { calls: number } => {
+    const s = {
+      name: 'fake',
+      supportedMimeTypes: ['image/*'],
+      calls: 0,
+      analyze: async () => {
+        s.calls++;
+        return { fingerprint: 'fp' };
+      },
+      ...overrides,
+    };
+    return s;
+  };
+
+  it('re-runs a cached strategy when its version changes', async () => {
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+    const store = createCacheStore(dbPath);
+    const v1 = fakeStrategy();
+    await runScan({ rootDir: root, store, strategies: [v1], thresholds: {}, onProgress: () => {} });
+    await runScan({ rootDir: root, store, strategies: [v1], thresholds: {}, onProgress: () => {} });
+    expect(v1.calls).toBe(1);
+    const v2 = fakeStrategy({ version: 2 });
+    await runScan({ rootDir: root, store, strategies: [v2], thresholds: {}, onProgress: () => {} });
+    expect(v2.calls).toBe(1);
+    store.close();
+  });
+
+  it('gives every strategy of a file the same media context', async () => {
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+    const store = createCacheStore(dbPath);
+    let probes = 0;
+    const probing = (name: string): Strategy => ({
+      name,
+      supportedMimeTypes: ['image/*'],
+      analyze: async (_f, ctx) => {
+        await ctx!.memo('probe', async () => { probes++; });
+        return { fingerprint: name };
+      },
+    });
+    await runScan({ rootDir: root, store, strategies: [probing('one'), probing('two')], thresholds: {}, onProgress: () => {} });
+    expect(probes).toBe(1);
+    store.close();
+  });
+
+  it('stores sequences returned by a strategy', async () => {
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+    const store = createCacheStore(dbPath);
+    const seq = fakeStrategy({
+      analyze: async () => ({
+        fingerprint: 'n=1',
+        sequence: { kind: 'video', wordsPerSample: 1, durationMs: 10, times: new Uint32Array([0]), hashes: new Uint32Array([7]), flags: new Uint8Array([0]) },
+      }),
+    });
+    await runScan({ rootDir: root, store, strategies: [seq], thresholds: {}, onProgress: () => {} });
+    const fileId = store.getFileByPath(join(root, 'a.jpg'))!.id;
+    expect([...store.getSequence(fileId, 'video')!.hashes]).toEqual([7]);
+    store.close();
+  });
+
+  it('analyzes files concurrently up to the job limit', async () => {
+    for (const n of ['a', 'b', 'c', 'd']) copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, `${n}.jpg`));
+    const store = createCacheStore(dbPath);
+    let inFlight = 0;
+    let peak = 0;
+    const slow = fakeStrategy({
+      analyze: async () => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight--;
+        return { fingerprint: 'fp' };
+      },
+    });
+    await runScan({ rootDir: root, store, strategies: [slow], thresholds: {}, onProgress: () => {}, jobs: 3 });
+    expect(peak).toBe(3);
+    store.close();
+  });
 });

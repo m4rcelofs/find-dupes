@@ -1,3 +1,5 @@
+import type { MediaContext } from './media/context.js';
+
 export type FileInfo = {
   id: number;
   path: string;
@@ -17,11 +19,53 @@ export type FileMetadata = {
   bitrate?: number;
   duration?: number;
   exifDate?: string;
+  // --- Video details (metadata strategy v2, from ffprobe) ---
+  container?: string;
+  videoCodec?: string;
+  videoProfile?: string;
+  /** Bitrate of the video stream alone, when the container reports it. */
+  videoBitrate?: number;
+  fps?: number;
+  pixFmt?: string;
+  bitDepth?: number;
+  /** High dynamic range transfer: PQ (HDR10/Dolby Vision) or HLG. Absent for SDR. */
+  hdr?: 'PQ' | 'HLG';
+  colorPrimaries?: string;
+  interlaced?: boolean;
+  audioTracks?: Array<{ codec?: string; channels?: number; lang?: string }>;
+  subtitleLangs?: string[];
+  // --- Picture analysis (videoQuality strategy) ---
+  /** Picture size once black bars are cropped away. */
+  effectiveWidth?: number;
+  effectiveHeight?: number;
+  /** Set when the picture looks upscaled: the height it was most likely upscaled from. */
+  nativeHeightEstimate?: number;
 };
+
+/**
+ * A time series of per-sample fingerprints, for matching parts of files against each other.
+ *
+ * `hashes` holds `wordsPerSample` 32-bit words per sample, sample-major. `flags` marks samples
+ * that carry no information (black or uniform frames, silence) and must not be indexed.
+ */
+export type Sequence = {
+  kind: 'video' | 'audio' | 'semantic';
+  times: Uint32Array;
+  hashes: Uint32Array;
+  wordsPerSample: number;
+  flags: Uint8Array;
+  durationMs: number;
+  extra?: Record<string, unknown>;
+};
+
+/** Bit set in `Sequence.flags` for samples excluded from matching. */
+export const SAMPLE_SKIP = 1;
 
 export type StrategyResult = {
   fingerprint: string;
   metadata?: FileMetadata;
+  /** Strategies that fingerprint over time return the full series here; it is stored separately. */
+  sequence?: Sequence;
 };
 
 /**
@@ -33,8 +77,13 @@ export type StrategyResult = {
  */
 export type Strategy = {
   name: string;
+  /**
+   * Bump when the algorithm or its output changes. Cached results with a different version
+   * are recomputed on the next scan. Absent means 1.
+   */
+  version?: number;
   supportedMimeTypes: string[];
-  analyze: (file: Pick<FileInfo, 'path' | 'mimeType'>) => Promise<StrategyResult>;
+  analyze: (file: Pick<FileInfo, 'path' | 'mimeType'>, ctx?: MediaContext) => Promise<StrategyResult>;
 };
 
 /**
@@ -48,6 +97,48 @@ export type MatchGroup = {
   /** 0–100, where 100 = identical (exact hash match) */
   similarityScore: number;
   createdAt: number;
+  /** Extra facts about the match: relation kind, matched segments, quality comparisons. */
+  details?: GroupDetails;
+};
+
+/** A stretch of time matched between two files, in milliseconds. */
+export type MatchedSegment = { aStart: number; aEnd: number; bStart: number; bEnd: number };
+
+export type RelationKind = 'duplicate' | 'contains' | 'overlap';
+
+/**
+ * How the two members of a pair relate. "A" is `fileA`, "B" is `fileB`.
+ * For `contains`, A is the longer file and B lies (mostly) inside it.
+ */
+export type PairRelation = {
+  kind: RelationKind;
+  fileA: number;
+  fileB: number;
+  /** B's time + offsetMs = A's time, for the dominant alignment. */
+  offsetMs: number;
+  segments: MatchedSegment[];
+  coverageA: number;
+  coverageB: number;
+  sharedMs: number;
+  /** One copy is a horizontal mirror image of the other. */
+  mirrored?: boolean;
+};
+
+export type PairMetrics = {
+  /** Reference (best) copy the other was measured against. */
+  referenceFileId: number;
+  fileId: number;
+  ssim?: number;
+  vmaf?: number;
+  psnr?: number;
+};
+
+export type GroupDetails = {
+  relation?: PairRelation;
+  /** Per-file offsets (ms) that line the copies up for synced playback, keyed by file id. */
+  offsets?: Record<string, number>;
+  mirrored?: boolean;
+  metrics?: PairMetrics[];
 };
 
 export type MatchGroupMember = {

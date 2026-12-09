@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createCacheStore } from './cacheStore.js';
-import type { FileMetadata } from '../types.js';
+import type { FileMetadata, Sequence } from '../types.js';
+import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 let store: ReturnType<typeof createCacheStore>;
 
@@ -238,5 +242,99 @@ describe('report actions', () => {
     store.saveReportAction(groupId, { [String(id)]: 'delete' });
     store.markDeletedExcept(new Set()); // mark all files deleted
     expect(store.getPendingDeletes()).not.toContain('/a.jpg');
+  });
+});
+
+describe('strategy versions', () => {
+  it('stores and returns the strategy version, defaulting to 1', () => {
+    const id = store.upsertFile({ path: '/v.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    store.upsertStrategyResult(id, 'a', 'fp', {});
+    store.upsertStrategyResult(id, 'b', 'fp', {}, 3);
+    expect(store.getStrategyResult(id, 'a')!.version).toBe(1);
+    expect(store.getStrategyResult(id, 'b')!.version).toBe(3);
+  });
+
+  it('adds missing columns to a database created by an older release', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fd-migrate-'));
+    const path = join(dir, 'old.db');
+    const old = new Database(path);
+    old.exec(`CREATE TABLE strategy_results (id INTEGER PRIMARY KEY, file_id INTEGER, strategy TEXT,
+      fingerprint TEXT, metadata_json TEXT, computed_at INTEGER, UNIQUE(file_id, strategy));
+      CREATE TABLE match_groups (id INTEGER PRIMARY KEY, strategy TEXT, representative_fingerprint TEXT,
+      similarity_score REAL, created_at INTEGER);`);
+    old.close();
+    const migrated = createCacheStore(path);
+    const id = migrated.upsertFile({ path: '/x.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    migrated.upsertStrategyResult(id, 'a', 'fp', {}, 2);
+    expect(migrated.getStrategyResult(id, 'a')!.version).toBe(2);
+    migrated.insertMatchGroup('a', 'fp', 90, { mirrored: true });
+    migrated.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('sequences', () => {
+  const seq = (): Sequence => ({
+    kind: 'video',
+    wordsPerSample: 2,
+    durationMs: 3000,
+    times: new Uint32Array([0, 1000, 2000]),
+    hashes: new Uint32Array([1, 2, 3, 4, 5, 0xffffffff]),
+    flags: new Uint8Array([0, 1, 0]),
+    extra: { crop: [0, 0, 10, 10] },
+  });
+
+  it('round-trips a sequence', () => {
+    const id = store.upsertFile({ path: '/s.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    store.upsertSequence(id, seq());
+    const got = store.getSequence(id, 'video')!;
+    expect([...got.times]).toEqual([0, 1000, 2000]);
+    expect([...got.hashes]).toEqual([1, 2, 3, 4, 5, 0xffffffff]);
+    expect([...got.flags]).toEqual([0, 1, 0]);
+    expect(got.wordsPerSample).toBe(2);
+    expect(got.durationMs).toBe(3000);
+    expect(got.extra).toEqual({ crop: [0, 0, 10, 10] });
+    expect(store.getSequence(id, 'audio')).toBeUndefined();
+  });
+
+  it('iterates sequences of live files only', () => {
+    const a = store.upsertFile({ path: '/a.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    const b = store.upsertFile({ path: '/b.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    store.upsertSequence(a, seq());
+    store.upsertSequence(b, seq());
+    store.markDeletedExcept(new Set(['/a.mp4']));
+    expect([...store.iterateSequences('video')].map((s) => s.fileId)).toEqual([a]);
+  });
+
+  it('drops sequences when a file is invalidated', () => {
+    const id = store.upsertFile({ path: '/s.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    store.upsertSequence(id, seq());
+    store.invalidateFile(id);
+    expect(store.getSequence(id, 'video')).toBeUndefined();
+  });
+});
+
+describe('pair metrics', () => {
+  it('returns cached metrics only while both files are unchanged', () => {
+    const a = store.upsertFile({ path: '/a.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    const b = store.upsertFile({ path: '/b.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    store.upsertPairMetrics({ referenceFileId: a, fileId: b, ssim: 0.97 });
+    expect(store.getPairMetrics(a, b)?.ssim).toBe(0.97);
+    store.upsertFile({ path: '/b.mp4', size: 2, mtime: 2, mimeType: 'video/mp4' });
+    expect(store.getPairMetrics(a, b)).toBeUndefined();
+  });
+});
+
+describe('group details and member metadata', () => {
+  it('returns group details and member metadata from the metadata strategy', () => {
+    const a = store.upsertFile({ path: '/a.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    store.upsertStrategyResult(a, 'metadata', 'm', { width: 1920, height: 1080 });
+    store.upsertStrategyResult(a, 'exactHash', 'h', {});
+    const g = store.insertMatchGroup('exactHash', 'h', 100, { offsets: { [String(a)]: 1500 } });
+    store.insertMatchGroupMember(g, a, 1);
+    const [group] = store.getGroupsWithMembers();
+    expect(group.details).toEqual({ offsets: { [String(a)]: 1500 } });
+    expect(group.members[0].metadata).toEqual({ width: 1920, height: 1080 });
+    expect(group.members[0].fingerprint).toBe('h');
   });
 });

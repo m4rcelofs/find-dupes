@@ -1,4 +1,5 @@
 import type { Strategy, ScanProgressEvent } from '../types.js';
+import { createMediaContext } from '../media/context.js';
 import type { CacheStore } from '../cache/cacheStore.js';
 import { walkDirectory } from './fileWalker.js';
 import { groupExact, groupPerceptual } from './grouping.js';
@@ -30,6 +31,23 @@ type ScanOptions = {
   /** When true, ignore cached fingerprints and re-run all strategies on every file. */
   force?: boolean;
   onProgress: (event: ScanProgressEvent) => void;
+  /** Files analyzed in parallel. Each runs its own ffmpeg/fpcalc processes. Default 1. */
+  jobs?: number;
+};
+
+/**
+ * Runs `worker` over `items` with at most `limit` in flight. Never rejects: workers are
+ * expected to handle their own errors (the scanner counts and reports them per file).
+ */
+export const runPool = async <T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> => {
+  let next = 0;
+  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await worker(item);
+    }
+  });
+  await Promise.all(lanes);
 };
 
 /**
@@ -43,7 +61,7 @@ type ScanOptions = {
  * 4. For each grouping strategy: clear previous groups, cluster current fingerprints,
  *    insert groups and members with quality scores.
  */
-export const runScan = async ({ rootDir, store, strategies, thresholds, force = false, onProgress }: ScanOptions): Promise<void> => {
+export const runScan = async ({ rootDir, store, strategies, thresholds, force = false, onProgress, jobs = 1 }: ScanOptions): Promise<void> => {
   // Step 1: Walk directory and collect all live files
   const liveFiles: Array<{ path: string; size: number; mtime: number; mimeType: string }> = [];
   let ignoredDirs = 0;
@@ -56,53 +74,54 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   // Step 2: Mark deleted files (files in DB that are no longer on disk)
   store.markDeletedExcept(new Set(liveFiles.map((f) => f.path)));
 
-  // Step 3: Cache check and fingerprint each file
+  // Step 3: Cache check and fingerprint each file, `jobs` files at a time.
   let current = 0;
   let skipped = 0;
   let errors = 0;
-  for (const walkedFile of liveFiles) {
+
+  const runStrategies = async (
+    file: { path: string; mimeType: string },
+    fileId: number,
+    toRun: Strategy[],
+  ): Promise<void> => {
+    // One context per file: strategies share its ffprobe output, keyframes and audio print.
+    const ctx = createMediaContext();
+    for (const strategy of toRun) {
+      try {
+        const result = await strategy.analyze(file, ctx);
+        if (result.sequence) store.upsertSequence(fileId, result.sequence);
+        store.upsertStrategyResult(fileId, strategy.name, result.fingerprint, result.metadata ?? {}, strategy.version ?? 1);
+      } catch (err) {
+        errors++;
+        onProgress({ type: 'error', path: file.path, strategy: strategy.name, message: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  };
+
+  const processFile = async (walkedFile: typeof liveFiles[number]): Promise<void> => {
     current++;
     onProgress({ type: 'file', path: walkedFile.path, current, total: liveFiles.length });
 
     const existing = store.getFileByPath(walkedFile.path);
-    let fileId: number;
+    const applicable = strategies.filter((s) => strategyApplies(s, walkedFile.mimeType));
 
     if (!force && existing && existing.size === walkedFile.size && existing.mtime === walkedFile.mtime) {
-      // File unchanged — only run strategies that don't have a cached result yet
-      fileId = existing.id;
-      const missingStrategies = strategies.filter(
-        (s) => strategyApplies(s, walkedFile.mimeType) && !store.getStrategyResult(fileId, s.name),
-      );
-      if (missingStrategies.length === 0) {
-        skipped++;
-      } else {
-        for (const strategy of missingStrategies) {
-          try {
-            const result = await strategy.analyze(walkedFile);
-            store.upsertStrategyResult(fileId, strategy.name, result.fingerprint, result.metadata ?? {});
-          } catch (err) {
-            errors++;
-            onProgress({ type: 'error', path: walkedFile.path, strategy: strategy.name, message: err instanceof Error ? err.message : String(err) });
-          }
-        }
-      }
+      // File unchanged — only run strategies with no cached result, or one from an older version.
+      const missing = applicable.filter((s) => {
+        const cached = store.getStrategyResult(existing.id, s.name);
+        return !cached || cached.version !== (s.version ?? 1);
+      });
+      if (missing.length === 0) skipped++;
+      else await runStrategies(walkedFile, existing.id, missing);
     } else {
       // New or modified file — invalidate stale results, then upsert
       if (existing) store.invalidateFile(existing.id);
-      fileId = store.upsertFile(walkedFile);
-
-      for (const strategy of strategies) {
-        if (!strategyApplies(strategy, walkedFile.mimeType)) continue;
-        try {
-          const result = await strategy.analyze(walkedFile);
-          store.upsertStrategyResult(fileId, strategy.name, result.fingerprint, result.metadata ?? {});
-        } catch (err) {
-          errors++;
-          onProgress({ type: 'error', path: walkedFile.path, strategy: strategy.name, message: err instanceof Error ? err.message : String(err) });
-        }
-      }
+      const fileId = store.upsertFile(walkedFile);
+      await runStrategies(walkedFile, fileId, applicable);
     }
-  }
+  };
+
+  await runPool(liveFiles, Math.max(1, jobs), processFile);
 
   // Step 4 & 5: Group and quality-score per grouping strategy
   onProgress({ type: 'grouping' });

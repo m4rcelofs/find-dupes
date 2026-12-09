@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { relative, join } from 'node:path';
-import type { FileInfo, FileMetadata, GroupWithMembers, Decision } from '../types.js';
+import type { FileInfo, FileMetadata, GroupWithMembers, Decision, Sequence, GroupDetails, PairMetrics } from '../types.js';
 
 const MIGRATIONS = `
   CREATE TABLE IF NOT EXISTS files (
@@ -46,7 +46,46 @@ const MIGRATIONS = `
     decided_at INTEGER NOT NULL
     -- UNIQUE(group_id): re-deciding a group uses ON CONFLICT DO UPDATE
   );
+
+  -- Time series fingerprints (see Sequence in types.ts). Kept out of strategy_results because
+  -- they are large binary blobs; strategy_results holds a short summary for cache checks.
+  CREATE TABLE IF NOT EXISTS sequences (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    words_per_sample INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    times BLOB NOT NULL,
+    hashes BLOB NOT NULL,
+    flags BLOB NOT NULL,
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (file_id, kind)
+  );
+
+  -- Measured quality of one copy against a reference copy (SSIM/VMAF). Keyed by both files'
+  -- size+mtime so a changed file invalidates the measurement.
+  CREATE TABLE IF NOT EXISTS pair_metrics (
+    reference_file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    stamp TEXT NOT NULL,
+    metrics_json TEXT NOT NULL,
+    PRIMARY KEY (reference_file_id, file_id)
+  );
 `;
+
+/** Columns added after the first release. Applied with ALTER TABLE when missing. */
+const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
+  { table: 'strategy_results', column: 'version', ddl: 'INTEGER NOT NULL DEFAULT 1' },
+  { table: 'match_groups', column: 'details_json', ddl: "TEXT NOT NULL DEFAULT '{}'" },
+];
+
+const toBlob = (a: Uint32Array | Uint8Array): Buffer => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
+
+const toUint32 = (b: Buffer): Uint32Array => {
+  // Copy into a fresh, aligned buffer: SQLite blobs are not guaranteed 4-byte aligned.
+  const out = new Uint32Array(b.byteLength / 4);
+  new Uint8Array(out.buffer).set(b);
+  return out;
+};
 
 /** Structural type of the cache store — derived automatically from the factory return. */
 export type CacheStore = ReturnType<typeof createCacheStore>;
@@ -67,6 +106,10 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(MIGRATIONS);
+  for (const { table, column, ddl } of COLUMN_MIGRATIONS) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  }
 
   const now = () => Date.now();
 
@@ -114,6 +157,8 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
   /** Deletes all strategy_results for a file. Called when size/mtime changed — cached fingerprints are stale. */
   const invalidateFile = (fileId: number): void => {
     db.prepare('DELETE FROM strategy_results WHERE file_id = ?').run(fileId);
+    db.prepare('DELETE FROM sequences WHERE file_id = ?').run(fileId);
+    db.prepare('DELETE FROM pair_metrics WHERE file_id = ? OR reference_file_id = ?').run(fileId, fileId);
   };
 
   /**
@@ -138,26 +183,99 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     strategy: string,
     fingerprint: string,
     metadata: FileMetadata,
+    version = 1,
   ): void => {
     db.prepare(`
-      INSERT INTO strategy_results (file_id, strategy, fingerprint, metadata_json, computed_at)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO strategy_results (file_id, strategy, fingerprint, metadata_json, computed_at, version)
+      VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(file_id, strategy) DO UPDATE SET
         fingerprint = excluded.fingerprint,
         metadata_json = excluded.metadata_json,
-        computed_at = excluded.computed_at
-    `).run(fileId, strategy, fingerprint, JSON.stringify(metadata), now());
+        computed_at = excluded.computed_at,
+        version = excluded.version
+    `).run(fileId, strategy, fingerprint, JSON.stringify(metadata), now(), version);
+  };
+
+  const upsertSequence = (fileId: number, seq: Sequence): void => {
+    db.prepare(`
+      INSERT INTO sequences (file_id, kind, words_per_sample, duration_ms, times, hashes, flags, extra_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(file_id, kind) DO UPDATE SET
+        words_per_sample = excluded.words_per_sample,
+        duration_ms = excluded.duration_ms,
+        times = excluded.times,
+        hashes = excluded.hashes,
+        flags = excluded.flags,
+        extra_json = excluded.extra_json
+    `).run(fileId, seq.kind, seq.wordsPerSample, Math.round(seq.durationMs), toBlob(seq.times), toBlob(seq.hashes),
+      toBlob(seq.flags), JSON.stringify(seq.extra ?? {}));
+  };
+
+  type SequenceRow = {
+    file_id: number; kind: string; words_per_sample: number; duration_ms: number;
+    times: Buffer; hashes: Buffer; flags: Buffer; extra_json: string;
+  };
+
+  const rowToSequence = (r: SequenceRow): Sequence => ({
+    kind: r.kind as Sequence['kind'],
+    wordsPerSample: r.words_per_sample,
+    durationMs: r.duration_ms,
+    times: toUint32(r.times),
+    hashes: toUint32(r.hashes),
+    flags: new Uint8Array(r.flags),
+    extra: JSON.parse(r.extra_json) as Record<string, unknown>,
+  });
+
+  const getSequence = (fileId: number, kind: Sequence['kind']): Sequence | undefined => {
+    const row = db.prepare('SELECT * FROM sequences WHERE file_id = ? AND kind = ?').get(fileId, kind) as SequenceRow | undefined;
+    return row ? rowToSequence(row) : undefined;
+  };
+
+  /**
+   * Streams every stored sequence of one kind for live files. Iterates rather than returning
+   * an array: a large library's audio sequences do not fit comfortably in memory at once.
+   */
+  function* iterateSequences(kind: Sequence['kind']): Generator<{ fileId: number; sequence: Sequence }> {
+    const stmt = db.prepare(`
+      SELECT s.* FROM sequences s JOIN files f ON f.id = s.file_id
+      WHERE s.kind = ? AND f.deleted = 0 ORDER BY s.file_id`);
+    for (const row of stmt.iterate(kind) as IterableIterator<SequenceRow>) {
+      yield { fileId: row.file_id, sequence: rowToSequence(row) };
+    }
+  }
+
+  const fileStamp = (fileId: number): string | undefined => {
+    const row = db.prepare('SELECT size, mtime FROM files WHERE id = ?').get(fileId) as { size: number; mtime: number } | undefined;
+    return row ? `${row.size}:${row.mtime}` : undefined;
+  };
+
+  const pairStamp = (referenceFileId: number, fileId: number): string =>
+    `${fileStamp(referenceFileId)}|${fileStamp(fileId)}`;
+
+  /** Cached quality measurement of `fileId` against `referenceFileId`, if both files are unchanged since. */
+  const getPairMetrics = (referenceFileId: number, fileId: number): PairMetrics | undefined => {
+    const row = db.prepare('SELECT stamp, metrics_json FROM pair_metrics WHERE reference_file_id = ? AND file_id = ?')
+      .get(referenceFileId, fileId) as { stamp: string; metrics_json: string } | undefined;
+    if (!row || row.stamp !== pairStamp(referenceFileId, fileId)) return undefined;
+    return JSON.parse(row.metrics_json) as PairMetrics;
+  };
+
+  const upsertPairMetrics = (m: PairMetrics): void => {
+    db.prepare(`
+      INSERT INTO pair_metrics (reference_file_id, file_id, stamp, metrics_json) VALUES (?, ?, ?, ?)
+      ON CONFLICT(reference_file_id, file_id) DO UPDATE SET stamp = excluded.stamp, metrics_json = excluded.metrics_json
+    `).run(m.referenceFileId, m.fileId, pairStamp(m.referenceFileId, m.fileId), JSON.stringify(m));
   };
 
   const getStrategyResult = (
     fileId: number,
     strategy: string,
-  ): { fingerprint: string; metadata: FileMetadata } | undefined => {
+  ): { fingerprint: string; metadata: FileMetadata; version: number } | undefined => {
     const row = db.prepare(
-      'SELECT fingerprint, metadata_json FROM strategy_results WHERE file_id = ? AND strategy = ?',
-    ).get(fileId, strategy) as { fingerprint: string; metadata_json: string } | undefined;
+      'SELECT fingerprint, metadata_json, version FROM strategy_results WHERE file_id = ? AND strategy = ?',
+    ).get(fileId, strategy) as { fingerprint: string; metadata_json: string; version: number } | undefined;
     if (!row) return undefined;
-    return { fingerprint: row.fingerprint, metadata: JSON.parse(row.metadata_json) as FileMetadata };
+    return { fingerprint: row.fingerprint, metadata: JSON.parse(row.metadata_json) as FileMetadata, version: row.version };
   };
 
   const getAllStrategyResults = (strategy: string): Array<{
@@ -181,11 +299,11 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     db.prepare('DELETE FROM match_groups WHERE strategy = ?').run(strategy);
   };
 
-  const insertMatchGroup = (strategy: string, fingerprint: string, similarityScore: number): number => {
+  const insertMatchGroup = (strategy: string, fingerprint: string, similarityScore: number, details: GroupDetails = {}): number => {
     const result = db.prepare(`
-      INSERT INTO match_groups (strategy, representative_fingerprint, similarity_score, created_at)
-      VALUES (?, ?, ?, ?)
-    `).run(strategy, fingerprint, similarityScore, now());
+      INSERT INTO match_groups (strategy, representative_fingerprint, similarity_score, created_at, details_json)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(strategy, fingerprint, similarityScore, now(), JSON.stringify(details));
     return result.lastInsertRowid as number;
   };
 
@@ -224,17 +342,18 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     groupQuery += ' ORDER BY mg.similarity_score DESC, total_size DESC';
     const groups = db.prepare(groupQuery).all() as Array<{
       id: number; strategy: string; representative_fingerprint: string;
-      similarity_score: number; created_at: number;
+      similarity_score: number; created_at: number; details_json: string;
     }>;
 
     return groups.map((g) => {
       const members = db.prepare(`
         SELECT mgm.id as mgm_id, mgm.group_id, mgm.file_id, mgm.quality_score,
                f.path, f.size, f.mtime, f.mime_type, f.scanned_at, f.deleted,
-               sr.metadata_json, sr.fingerprint
+               md.metadata_json, sr.fingerprint
         FROM match_group_members mgm
         JOIN files f ON f.id = mgm.file_id
         LEFT JOIN strategy_results sr ON sr.file_id = mgm.file_id AND sr.strategy = ?
+        LEFT JOIN strategy_results md ON md.file_id = mgm.file_id AND md.strategy = 'metadata'
         WHERE mgm.group_id = ?
         ORDER BY mgm.quality_score DESC
       `).all(g.strategy, g.id) as Array<Record<string, unknown> & { mgm_id: number }>;
@@ -245,6 +364,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
         representativeFingerprint: g.representative_fingerprint,
         similarityScore: g.similarity_score,
         createdAt: g.created_at,
+        details: JSON.parse(g.details_json || '{}') as GroupDetails,
         members: members.map((m) => ({
           id: m.mgm_id as number,
           groupId: g.id,
@@ -315,6 +435,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
   return {
     upsertFile, getFileByPath, getFileById, getAllFiles, invalidateFile, markDeletedExcept,
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
+    upsertSequence, getSequence, iterateSequences, getPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
     getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, close,
   };
