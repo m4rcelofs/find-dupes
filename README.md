@@ -215,6 +215,8 @@ On a network share, every tool reads each file on its own: hashing, keyframe sam
 
 The scan is incremental: if you add files to a directory and re-scan, only the new files are fingerprinted. If you add a new strategy (e.g. you install `fpcalc` later), it will run the new strategy on all files without re-running existing ones.
 
+Scans also reuse each other's caches. Scanning a folder picks up the results of earlier scans of its subfolders (their `.find-dupes.db`) and of the folders above it, for every file that hasn't changed since; the scan says how many files it reused and from where. The other databases are only read, never changed.
+
 The report shows the groups that free the most space first: the size of every copy except the one recommended to keep. Groups with no recommended copy (files that only share parts) rank by their total size, and ties go to the closer match.
 
 Decisions made in the report UI are saved to the database immediately. The `Commit Deletes` button performs the actual file deletions (or prints a dry-run summary with `--dry-run`).

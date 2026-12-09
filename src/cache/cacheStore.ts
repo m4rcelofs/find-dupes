@@ -111,6 +111,9 @@ export const readStoredRoot = (dbPath: string): string | undefined => {
   }
 };
 
+/** Name of the database a scan keeps in the folder it scans, unless told otherwise with `--db`. */
+export const DEFAULT_DB_NAME = '.find-dupes.db';
+
 /** Structural type of the cache store — derived automatically from the factory return. */
 export type CacheStore = ReturnType<typeof createCacheStore>;
 
@@ -465,6 +468,80 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     if (rootDir) db.prepare("INSERT INTO meta (key, value) VALUES ('root', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(rootDir);
   };
 
+  /**
+   * Copies cached results from another find-dupes database (an earlier scan of a subfolder or
+   * of a parent folder) for files this scan found. `otherRoot` is the root the other
+   * database's paths are relative to; `live` maps the absolute paths the walk found to their
+   * size and mtime. Only files whose size and mtime still match are taken, and only when this
+   * database has no up-to-date record of its own. Returns how many files were imported.
+   * Strategy versions come along, so outdated results still re-run.
+   */
+  const importFrom = (otherDbPath: string, otherRoot: string, live: Map<string, { size: number; mtime: number }>): number => {
+    let other: Database.Database;
+    try {
+      other = new Database(otherDbPath, { readonly: true, fileMustExist: true });
+    } catch {
+      return 0;
+    }
+    try {
+      const tables = new Set((other.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((t) => t.name));
+      if (!tables.has('files') || !tables.has('strategy_results')) return 0;
+      const hasVersion = (other.prepare('PRAGMA table_info(strategy_results)').all() as Array<{ name: string }>).some((c) => c.name === 'version');
+
+      const resultsOf = other.prepare(`SELECT strategy, fingerprint, metadata_json, computed_at, ${hasVersion ? 'version' : '1 AS version'} FROM strategy_results WHERE file_id = ?`);
+      const sequencesOf = tables.has('sequences') ? other.prepare('SELECT * FROM sequences WHERE file_id = ?') : undefined;
+      const insertResult = db.prepare(`
+        INSERT INTO strategy_results (file_id, strategy, fingerprint, metadata_json, computed_at, version)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(file_id, strategy) DO NOTHING`);
+      const insertSequence = db.prepare(`
+        INSERT INTO sequences (file_id, kind, words_per_sample, duration_ms, times, hashes, flags, extra_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(file_id, kind) DO NOTHING`);
+
+      // Other database's file id → this database's, for files both know in their current state.
+      const idMap = new Map<number, number>();
+      let imported = 0;
+      const run = db.transaction(() => {
+        for (const row of other.prepare('SELECT id, path, size, mtime, mime_type FROM files WHERE deleted = 0').iterate() as IterableIterator<{ id: number; path: string; size: number; mtime: number; mime_type: string }>) {
+          const abs = join(otherRoot, row.path);
+          const now = live.get(abs);
+          if (!now || now.size !== row.size || now.mtime !== row.mtime) continue;
+          const own = getFileByPath(abs);
+          if (own && own.size === row.size && own.mtime === row.mtime && !own.deleted) {
+            idMap.set(row.id, own.id); // up to date here already: ours wins
+            continue;
+          }
+          if (own) invalidateFile(own.id);
+          const id = upsertFile({ path: abs, size: row.size, mtime: row.mtime, mimeType: row.mime_type });
+          idMap.set(row.id, id);
+          for (const r of resultsOf.iterate(row.id) as IterableIterator<{ strategy: string; fingerprint: string; metadata_json: string; computed_at: number; version: number }>) {
+            insertResult.run(id, r.strategy, r.fingerprint, r.metadata_json, r.computed_at, r.version);
+          }
+          for (const s of (sequencesOf?.iterate(row.id) ?? []) as Iterable<SequenceRow>) {
+            insertSequence.run(id, s.kind, s.words_per_sample, s.duration_ms, s.times, s.hashes, s.flags, s.extra_json);
+          }
+          imported++;
+        }
+        if (tables.has('pair_metrics') && imported > 0) {
+          const insertPair = db.prepare(`
+            INSERT INTO pair_metrics (reference_file_id, file_id, stamp, metrics_json) VALUES (?, ?, ?, ?)
+            ON CONFLICT(reference_file_id, file_id) DO NOTHING`);
+          for (const p of other.prepare('SELECT * FROM pair_metrics').iterate() as IterableIterator<{ reference_file_id: number; file_id: number; stamp: string; metrics_json: string }>) {
+            const ref = idMap.get(p.reference_file_id);
+            const fid = idMap.get(p.file_id);
+            if (ref === undefined || fid === undefined) continue;
+            // The measurement names its files by id: rewrite them to this database's.
+            const metrics = { ...(JSON.parse(p.metrics_json) as PairMetrics), referenceFileId: ref, fileId: fid };
+            insertPair.run(ref, fid, p.stamp, JSON.stringify(metrics));
+          }
+        }
+      });
+      run();
+      return imported;
+    } finally {
+      other.close();
+    }
+  };
+
   const close = () => db.close();
 
   return {
@@ -472,6 +549,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
     upsertSequence, getSequence, iterateSequences, getPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
-    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, close,
+    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, close,
+    dbPath,
   };
 };

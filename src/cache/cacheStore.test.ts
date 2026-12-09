@@ -354,3 +354,62 @@ describe('stored root', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('importFrom', () => {
+  const seq = (): Sequence => ({
+    kind: 'video', wordsPerSample: 2, durationMs: 3000,
+    times: new Uint32Array([0, 1000]), hashes: new Uint32Array([1, 2, 3, 4]), flags: new Uint8Array([0, 0]), extra: { crop: 'x' },
+  });
+
+  it('brings in results of files the scan found unchanged, under this root', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'find-dupes-import-'));
+    try {
+      const childRoot = join(dir, 'Movies', 'TV');
+      const child = createCacheStore(join(dir, 'child.db'), childRoot);
+      const a = child.upsertFile({ path: join(childRoot, 'a.mkv'), size: 10, mtime: 100, mimeType: 'video/x-matroska' });
+      const b = child.upsertFile({ path: join(childRoot, 'sub', 'b.mkv'), size: 20, mtime: 200, mimeType: 'video/x-matroska' });
+      const gone = child.upsertFile({ path: join(childRoot, 'gone.mkv'), size: 30, mtime: 300, mimeType: 'video/x-matroska' });
+      const changed = child.upsertFile({ path: join(childRoot, 'changed.mkv'), size: 40, mtime: 400, mimeType: 'video/x-matroska' });
+      for (const id of [a, b, gone, changed]) child.upsertStrategyResult(id, 'exactHash', `hash${id}`, {}, 1);
+      child.upsertStrategyResult(a, 'metadata', 'm', { width: 1920 }, 2);
+      child.upsertSequence(a, seq());
+      child.upsertPairMetrics({ referenceFileId: a, fileId: b, ssim: 0.97 });
+      child.close();
+
+      const parentRoot = join(dir, 'Movies');
+      const parent = createCacheStore(join(dir, 'parent.db'), parentRoot);
+      // The parent already knows b: its own result is kept.
+      const ownB = parent.upsertFile({ path: join(childRoot, 'sub', 'b.mkv'), size: 20, mtime: 200, mimeType: 'video/x-matroska' });
+      parent.upsertStrategyResult(ownB, 'exactHash', 'own', {}, 1);
+
+      const live = new Map([
+        [join(childRoot, 'a.mkv'), { size: 10, mtime: 100 }],
+        [join(childRoot, 'sub', 'b.mkv'), { size: 20, mtime: 200 }],
+        [join(childRoot, 'changed.mkv'), { size: 41, mtime: 401 }],
+      ]);
+      expect(parent.importFrom(join(dir, 'child.db'), childRoot, live)).toBe(1);
+
+      const ia = parent.getFileByPath(join(childRoot, 'a.mkv'))!;
+      expect(parent.getStrategyResult(ia.id, 'exactHash')?.fingerprint).toBe(`hash${a}`);
+      expect(parent.getStrategyResult(ia.id, 'metadata')).toMatchObject({ metadata: { width: 1920 }, version: 2 });
+      expect(parent.getSequence(ia.id, 'video')).toMatchObject({ durationMs: 3000, extra: { crop: 'x' } });
+      expect([...parent.getSequence(ia.id, 'video')!.hashes]).toEqual([1, 2, 3, 4]);
+      expect(parent.getStrategyResult(ownB, 'exactHash')?.fingerprint).toBe('own');
+      // Measurements between imported and already-known files carry over, with this database's ids.
+      expect(parent.getPairMetrics(ia.id, ownB)).toEqual({ referenceFileId: ia.id, fileId: ownB, ssim: 0.97 });
+      expect(parent.getFileByPath(join(childRoot, 'gone.mkv'))).toBeUndefined();
+      expect(parent.getFileByPath(join(childRoot, 'changed.mkv'))).toBeUndefined();
+      // Paths are stored relative to this database's root.
+      parent.close();
+      const raw = new Database(join(dir, 'parent.db'), { readonly: true });
+      expect((raw.prepare('SELECT path FROM files ORDER BY path').all() as Array<{ path: string }>).map((r) => r.path)).toEqual(['TV/a.mkv', 'TV/sub/b.mkv']);
+      raw.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('returns 0 for a database it cannot read', () => {
+    expect(store.importFrom('/nonexistent/x.db', '/nonexistent', new Map())).toBe(0);
+  });
+});

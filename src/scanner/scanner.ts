@@ -3,7 +3,9 @@ import { createMediaContext } from '../media/context.js';
 import { matchSequences, SEQUENCE_STRATEGIES, PROFILES, type MatchTuning } from '../matching/matcher.js';
 import { compareGroup, type CompareContext, type CompareResult } from '../matching/compare.js';
 import type { GroupSpec } from '../matching/relations.js';
-import type { CacheStore } from '../cache/cacheStore.js';
+import { DEFAULT_DB_NAME, type CacheStore } from '../cache/cacheStore.js';
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { walkDirectory } from './fileWalker.js';
 import { groupExact, groupPerceptual } from './grouping.js';
 import { computeQualityScore } from './qualityScoring.js';
@@ -83,12 +85,32 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   const liveFiles: Array<{ path: string; size: number; mtime: number; mimeType: string }> = [];
   let ignoredDirs = 0;
   let ignoredFiles = 0;
+  const foundDbs: string[] = [];
   await walkDirectory(rootDir, (f) => liveFiles.push(f), undefined, (_, fileCount) => {
     ignoredDirs++;
     ignoredFiles += fileCount;
-  });
+  }, (dbPath) => foundDbs.push(dbPath));
 
   store.recordRoot();
+
+  // Reuse results of earlier scans of subfolders (found by the walk) and of parent folders
+  // (looked up on the way to the top of the disk). A database's paths are relative to the
+  // folder it sits in. Only files found now, unchanged, are taken.
+  const ancestors: string[] = [];
+  for (let dir = dirname(resolve(rootDir)); ; dir = dirname(dir)) {
+    const candidate = join(dir, DEFAULT_DB_NAME);
+    if (existsSync(candidate)) ancestors.push(candidate);
+    if (dirname(dir) === dir) break;
+  }
+  const own = resolve(store.dbPath);
+  const live = new Map(liveFiles.map((f) => [f.path, { size: f.size, mtime: f.mtime }]));
+  const sources: Array<{ root: string; files: number }> = [];
+  for (const dbPath of [...foundDbs, ...ancestors]) {
+    if (resolve(dbPath) === own) continue;
+    const files = store.importFrom(dbPath, dirname(dbPath), live);
+    if (files > 0) sources.push({ root: dirname(dbPath), files });
+  }
+  if (sources.length > 0) onProgress({ type: 'cacheImport', sources });
 
   // Step 2: Mark deleted files (files in DB that are no longer on disk)
   store.markDeletedExcept(new Set(liveFiles.map((f) => f.path)));

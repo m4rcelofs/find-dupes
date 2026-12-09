@@ -1,6 +1,7 @@
 import { readdir, lstat, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { lookup as mimeLookup } from 'mime-types';
+import { DEFAULT_DB_NAME } from '../cache/cacheStore.js';
 
 const SUPPORTED_MIME_PREFIXES = ['image/', 'video/'];
 
@@ -80,16 +81,20 @@ const countSupportedFiles = async (dir: string): Promise<number> => {
  *
  * @param onSkipped Optional callback for files that are skipped due to unsupported MIME type.
  * @param onIgnored Optional callback for directories skipped due to `.scanignore`, with file count.
+ * @param onCacheDb Optional callback for find-dupes databases (`.find-dupes.db`) found on the
+ *   way, so a scan can reuse the results of earlier scans of subfolders.
  */
 export const walkDirectory = async (
   dir: string,
   onFile: (file: WalkedFile) => void,
   onSkipped?: (file: SkippedFile) => void,
   onIgnored?: (dirPath: string, fileCount: number) => void,
+  onCacheDb?: (dbPath: string) => void,
 ): Promise<void> => {
   const entries = await readdir(dir, { withFileTypes: true });
 
   for (const entry of entries) {
+    if (entry.name === DEFAULT_DB_NAME && entry.isFile()) onCacheDb?.(join(dir, entry.name));
     if (entry.name.startsWith('.')) continue;
 
     const fullPath = join(dir, entry.name);
@@ -105,7 +110,7 @@ export const walkDirectory = async (
         onIgnored?.(fullPath, fileCount);
         continue;
       }
-      await walkDirectory(fullPath, onFile, onSkipped, onIgnored);
+      await walkDirectory(fullPath, onFile, onSkipped, onIgnored, onCacheDb);
       continue;
     }
 

@@ -348,3 +348,44 @@ describe('local staging', () => {
     rmSync(stageDir, { recursive: true, force: true });
   });
 });
+
+describe('reusing caches of other scans', () => {
+  const counting = () => {
+    const s = {
+      name: 'count', supportedMimeTypes: ['image/*'], calls: 0,
+      analyze: async () => { s.calls++; return { fingerprint: 'fp' }; },
+    };
+    return s;
+  };
+
+  it('a parent scan reuses a subfolder scan, and a subfolder scan reuses a parent scan', async () => {
+    mkdirSync(join(root, 'child'));
+    mkdirSync(join(root, 'other'));
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'child', 'a.jpg'));
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'other', 'b.jpg'));
+    const childRoot = join(root, 'child');
+
+    const s1 = counting();
+    const childStore = createCacheStore(join(childRoot, '.find-dupes.db'), childRoot);
+    await runScan({ rootDir: childRoot, store: childStore, strategies: [s1], thresholds: {}, onProgress: () => {} });
+    childStore.close();
+    expect(s1.calls).toBe(1);
+
+    const s2 = counting();
+    const events: ScanProgressEvent[] = [];
+    const parentStore = createCacheStore(join(root, '.find-dupes.db'), root);
+    await runScan({ rootDir: root, store: parentStore, strategies: [s2], thresholds: {}, onProgress: (e) => events.push(e) });
+    parentStore.close();
+    expect(s2.calls).toBe(1); // only other/b.jpg
+    expect(events.find((e) => e.type === 'cacheImport')).toEqual({ type: 'cacheImport', sources: [{ root: childRoot, files: 1 }] });
+
+    // A new subfolder scan finds the parent's results for b.jpg.
+    rmSync(join(childRoot, '.find-dupes.db'));
+    const otherRoot = join(root, 'other');
+    const s3 = counting();
+    const otherStore = createCacheStore(join(otherRoot, '.find-dupes.db'), otherRoot);
+    await runScan({ rootDir: otherRoot, store: otherStore, strategies: [s3], thresholds: {}, onProgress: () => {} });
+    otherStore.close();
+    expect(s3.calls).toBe(0);
+  });
+});

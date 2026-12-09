@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError } from 'commander';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { createCacheStore, readStoredRoot } from '../cache/cacheStore.js';
 import { createExactHashStrategy } from '../strategies/exactHash.js';
 import { createMetadataStrategy } from '../strategies/metadata.js';
@@ -158,6 +158,16 @@ program
         else if (event.stage === 'comparing') writeLine(`Comparing copies' quality: group ${event.done}/${event.candidates}`);
         else if (event.stage === 'compared') writeLine(`Compared quality: ${event.done} measured, ${event.candidates} cached, ${event.relations} skipped (budget)`);
         else writeLine(`${what}: ${event.relations} relation(s) found`);
+      } else if (event.type === 'cacheImport') {
+        // Subfolders by their path from the scan root; parent folders in full.
+        const name = (root: string) => {
+          const rel = relative(absRoot, root);
+          return rel.startsWith('..') ? root : rel;
+        };
+        const total = event.sources.reduce((sum, s) => sum + s.files, 0);
+        const from = event.sources.map((s) => `${name(s.root)} (${s.files.toLocaleString('en-US')})`).join(', ');
+        if (isTTY) process.stdout.write('\x1b[2K\r');
+        console.log(`Reused cached results for ${total.toLocaleString('en-US')} file(s) from earlier scans of: ${from}`);
       } else if (event.type === 'error') {
         if (opts.verbose) {
           process.stderr.write(`\nError [${event.strategy}] ${event.path}: ${event.message}\n`);

@@ -184,6 +184,8 @@ export type ReportAction = {
 };
 
 export type ScanProgressEvent =
+  /** Results reused from earlier scans of subfolders or parent folders, per database root. */
+  | { type: 'cacheImport'; sources: Array<{ root: string; files: number }> }
   | {
       type: 'file'; path: string; current: number; total?: number;
       /** Bytes of files analysed so far this run, counted when each one finishes (cached files excluded). */
