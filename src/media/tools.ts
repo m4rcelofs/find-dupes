@@ -29,7 +29,7 @@ export type ProbeStream = {
 
 export type ProbeData = {
   streams: ProbeStream[];
-  format: { format_name?: string; duration?: string; bit_rate?: string; size?: string };
+  format: { format_name?: string; duration?: string; bit_rate?: string; size?: string; start_time?: string };
 };
 
 /** Full ffprobe JSON for a file. */
@@ -46,3 +46,13 @@ export const probeDuration = (data: ProbeData): number | undefined => {
   const d = Number(data.format.duration ?? data.streams.find((s) => s.codec_type === 'video')?.duration);
   return Number.isFinite(d) && d > 0 ? d : undefined;
 };
+
+/** Seconds the container's timestamps start at (MPEG-TS often starts at 1.4s). */
+export const probeStartTime = (data: ProbeData): number => {
+  const t = Number(data.format.start_time);
+  return Number.isFinite(t) && t > 0 ? t : 0;
+};
+
+/** The main video stream (not cover art), if any. */
+export const mainVideoStream = (data: ProbeData): ProbeStream | undefined =>
+  data.streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
