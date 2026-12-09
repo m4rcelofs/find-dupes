@@ -126,6 +126,10 @@ The `quality` strategy also measures copies against the best one (SSIM, and VMAF
 `--no-vmaf`). If a smaller copy scores VMAF ≥ 95 against it, the two look the same and the
 smaller one is recommended. That is how a fake 4K upscale loses to the 1080p file it came from.
 
+Measurements are cached until either file changes, failed ones included, so a rescan measures
+only what is new. When a group gains a copy, the copy an earlier scan measured the rest against
+stays the reference, and only the newcomer is measured. `--force` retries failed measurements.
+
 **Speed.** Measured on an Apple M4 Pro (12 cores), synthetic 1080p H.264:
 
 | Per file | 8 min, 1.5 Mbit/s | 56 min, 3 Mbit/s |

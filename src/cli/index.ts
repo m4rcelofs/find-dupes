@@ -50,6 +50,10 @@ const GROUPING_LABELS: Record<string, string> = {
   semanticVideo: 'scene matches',
 };
 
+/** "3 measured, 40 cached", plus failures when there are any. */
+const compareCounts = (e: { measured?: number; cached?: number; failed?: number }): string =>
+  `${e.measured ?? 0} measured, ${e.cached ?? 0} cached${e.failed ? `, ${e.failed} failed` : ''}`;
+
 const buildStrategies = (selection: string, program: Command): Strategy[] => {
   const selected = selection.split(',').flatMap((s) => (s.trim() === 'all' ? [...ALL_STRATEGIES] : [s.trim()]));
   const unknown = selected.filter((s) => !(ALL_STRATEGIES as readonly string[]).includes(s));
@@ -224,8 +228,8 @@ program
         if (event.stage === 'indexing') writeLine(`${what}: indexing…`);
         else if (event.stage === 'candidates') writeLine(`${what}: ${event.files} files, ${event.candidates} candidate pairs`);
         else if (event.stage === 'aligning') writeLine(`${what}: verifying ${event.done}/${event.candidates} pairs`);
-        else if (event.stage === 'comparing') writeLine(`Comparing copies' quality: group ${event.done}/${event.candidates}`);
-        else if (event.stage === 'compared') writeLine(`Compared quality: ${event.done} measured, ${event.candidates} cached, ${event.relations} skipped (budget)`);
+        else if (event.stage === 'comparing') writeLine(`Comparing copies' quality: group ${event.done}/${event.candidates} (${compareCounts(event)})`);
+        else if (event.stage === 'compared') writeLine(`Compared quality: ${compareCounts(event)}, ${event.relations ?? 0} skipped (budget)`);
         else writeLine(`${what}: ${event.relations} relation(s) found`);
       } else if (event.type === 'walked') {
         clearLines();

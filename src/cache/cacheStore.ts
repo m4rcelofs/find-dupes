@@ -309,6 +309,26 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     return JSON.parse(row.metrics_json) as PairMetrics;
   };
 
+  /**
+   * Every cached quality measurement whose two files are unchanged since, keyed
+   * `"<reference id>:<file id>"`. One query, so a scan doesn't ask per pair.
+   */
+  const getAllPairMetrics = (): Map<string, PairMetrics> => {
+    const rows = db.prepare(`
+      SELECT p.reference_file_id AS r, p.file_id AS f, p.stamp, p.metrics_json,
+             fr.size AS rs, fr.mtime AS rm, ff.size AS fs, ff.mtime AS fm
+      FROM pair_metrics p
+      JOIN files fr ON fr.id = p.reference_file_id
+      JOIN files ff ON ff.id = p.file_id
+    `).all() as Array<{ r: number; f: number; stamp: string; metrics_json: string; rs: number; rm: number; fs: number; fm: number }>;
+    const out = new Map<string, PairMetrics>();
+    for (const row of rows) {
+      if (row.stamp !== `${row.rs}:${row.rm}|${row.fs}:${row.fm}`) continue;
+      out.set(`${row.r}:${row.f}`, JSON.parse(row.metrics_json) as PairMetrics);
+    }
+    return out;
+  };
+
   const upsertPairMetrics = (m: PairMetrics): void => {
     db.prepare(`
       INSERT INTO pair_metrics (reference_file_id, file_id, stamp, metrics_json) VALUES (?, ?, ?, ?)
@@ -585,7 +605,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
   return {
     upsertFile, getFileByPath, getFileById, getAllFiles, invalidateFile, markDeletedExcept,
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
-    upsertSequence, getSequence, iterateSequences, getPairMetrics, upsertPairMetrics,
+    upsertSequence, getSequence, iterateSequences, getPairMetrics, getAllPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
     getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, transaction, countGroups, close,
     dbPath,

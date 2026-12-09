@@ -100,4 +100,53 @@ describe('compareGroup', () => {
     expect(await compareGroup(group(), c, tally)).toBeUndefined();
     expect(tally.failed).toBe(2);
   });
+
+  it('remembers failures and retries them only when asked', async () => {
+    let attempts = 0;
+    const { ctx: c, cache } = ctx({ measure: async () => { attempts++; throw new Error('boom'); } });
+    await compareGroup(group(), c, { measured: 0, cached: 0, skipped: 0, failed: 0 });
+    expect(attempts).toBe(2);
+    expect(cache.get('1:2')).toEqual({ referenceFileId: 1, fileId: 2, failed: true });
+
+    const again: CompareResult = { measured: 0, cached: 0, skipped: 0, failed: 0 };
+    await compareGroup(group(), c, again);
+    expect(attempts).toBe(2);
+    expect(again.failed).toBe(2);
+
+    await compareGroup(group(), { ...c, retryFailed: true }, { measured: 0, cached: 0, skipped: 0, failed: 0 });
+    expect(attempts).toBe(4);
+  });
+
+  it('keeps an earlier reference and measures only the copy new to the group', async () => {
+    // An earlier scan measured 3 against 2; the 4K file 1 is new and scores higher.
+    const calls: MeasureOptions[] = [];
+    const { ctx: c } = ctx({
+      measure: async (o) => {
+        calls.push(o);
+        return o.distorted.path.endsWith('1.mp4') ? { ssim: 0.99, vmaf: 97 } : { ssim: 0.9, vmaf: 80 };
+      },
+    });
+    c.putCached({ referenceFileId: 2, fileId: 3, ssim: 0.9, vmaf: 80 });
+    const tally: CompareResult = { measured: 0, cached: 0, skipped: 0, failed: 0 };
+    const g = group();
+    const preferred = await compareGroup(g, c, tally);
+    expect(tally).toEqual({ measured: 1, cached: 1, skipped: 0, failed: 0 });
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect(call.reference.path).toBe('/v/2.mp4');
+      expect(call.distorted.path).toBe('/v/1.mp4');
+    }
+    // The 4K file looks the same as the 1080p one it was made from: keep the smaller.
+    expect(preferred).toBe(2);
+    expect(g.details.metrics).toEqual([
+      { referenceFileId: 2, fileId: 1, ssim: 0.99, vmaf: 97 },
+      { referenceFileId: 2, fileId: 3, ssim: 0.9, vmaf: 80 },
+    ]);
+  });
+
+  it('recommends nothing when the best-scoring copy differs from the reference', async () => {
+    const { ctx: c } = ctx({ measure: async () => ({ ssim: 0.9, vmaf: 80 }) });
+    c.putCached({ referenceFileId: 2, fileId: 3, ssim: 0.99, vmaf: 99 });
+    expect(await compareGroup(group(), c, { measured: 0, cached: 0, skipped: 0, failed: 0 })).toBeUndefined();
+  });
 });

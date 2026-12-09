@@ -2,8 +2,12 @@
  * Measured quality comparison between copies of the same content.
  *
  * Resolution and bitrate only hint at quality. Once copies are aligned we can measure it:
- * each copy is compared with the group's best-scoring copy (the reference) with SSIM, and
- * VMAF when enabled, at three aligned points. Results are cached per pair of unchanged files.
+ * each copy is compared with one reference copy with SSIM, and VMAF when enabled, at three
+ * aligned points. Results, failures included, are cached per pair of unchanged files.
+ *
+ * The reference is the best-scoring copy, unless an earlier scan already measured most of
+ * the group against another member: that one stays the reference, so a rerun measures only
+ * the copies that are new to the group.
  *
  * Measurements feed back into which copy is recommended: a copy whose VMAF against the
  * reference is ≥ EQUAL_VMAF looks the same, so the smallest such copy is preferred — this is
@@ -27,6 +31,8 @@ export type CompareContext = {
   getCached: (referenceFileId: number, fileId: number) => PairMetrics | undefined;
   putCached: (m: PairMetrics) => void;
   measure?: (o: MeasureOptions) => Promise<Measurement>;
+  /** Measure again pairs whose earlier measurement failed. */
+  retryFailed?: boolean;
   vmaf: boolean;
   /** Wall-clock time after which no new measurement starts (ms since epoch). */
   deadline: number;
@@ -98,7 +104,8 @@ export const compareGroup = async (group: GroupSpec, ctx: CompareContext, tally:
   const measure = ctx.measure ?? measurePair;
   const videos = group.fileIds.filter((id) => ctx.files.get(id)?.mimeType.startsWith('video/'));
   if (videos.length < 2) return undefined;
-  const ref = videos.reduce((best, id) => (ctx.qualityOf(id) > ctx.qualityOf(best) ? id : best), videos[0]);
+  const top = videos.reduce((best, id) => (ctx.qualityOf(id) > ctx.qualityOf(best) ? id : best), videos[0]);
+  const ref = pickReference(videos, top, ctx);
   const size = compareSize(ctx.metadata.get(ref));
   if (!size) return undefined;
   const durations = new Map(videos.map((id) => [id, (ctx.metadata.get(id)?.duration ?? 0) * 1000]));
@@ -108,7 +115,11 @@ export const compareGroup = async (group: GroupSpec, ctx: CompareContext, tally:
   for (const id of videos) {
     if (id === ref) continue;
     const cached = ctx.getCached(ref, id);
-    if (cached && (!ctx.vmaf || cached.vmaf !== undefined)) {
+    if (cached?.failed && !ctx.retryFailed) {
+      tally.failed++;
+      continue;
+    }
+    if (cached && isComplete(cached, ctx)) {
       metrics.push(cached);
       tally.cached++;
       continue;
@@ -148,15 +159,41 @@ export const compareGroup = async (group: GroupSpec, ctx: CompareContext, tally:
       metrics.push(m);
       tally.measured++;
     } catch {
+      ctx.putCached({ referenceFileId: ref, fileId: id, failed: true });
       tally.failed++;
     }
   }
   if (metrics.length) group.details.metrics = metrics;
 
-  // A smaller copy that looks identical to the reference is the better one to keep.
-  const refSize = ctx.files.get(ref)?.size ?? 0;
-  const equal = metrics
-    .filter((m) => (m.vmaf ?? 0) >= EQUAL_VMAF && (ctx.files.get(m.fileId)?.size ?? Infinity) < refSize)
-    .sort((x, y) => (ctx.files.get(x.fileId)?.size ?? 0) - (ctx.files.get(y.fileId)?.size ?? 0));
-  return equal[0]?.fileId;
+  // A smaller copy that looks identical to the best-scoring one is the better one to keep.
+  // Copies identical to the reference look the same as each other too.
+  const identical = new Set([ref, ...metrics.filter((m) => (m.vmaf ?? 0) >= EQUAL_VMAF).map((m) => m.fileId)]);
+  if (!identical.has(top)) return undefined;
+  const sizeOf = (id: number) => ctx.files.get(id)?.size ?? Infinity;
+  const smallest = [...identical].reduce((a, b) => (sizeOf(b) < sizeOf(a) ? b : a));
+  return smallest !== top && sizeOf(smallest) < sizeOf(top) ? smallest : undefined;
+};
+
+/** A cached measurement that has everything this run measures. */
+const isComplete = (m: PairMetrics, ctx: CompareContext): boolean => !m.failed && (!ctx.vmaf || m.vmaf !== undefined);
+
+/**
+ * The member to measure the others against: the one an earlier scan measured the most
+ * members against (higher score breaks a tie), or else the best-scoring one.
+ */
+const pickReference = (videos: number[], top: number, ctx: CompareContext): number => {
+  let ref = top;
+  let refHits = 0;
+  for (const candidate of videos) {
+    let hits = 0;
+    for (const id of videos) {
+      const m = id === candidate ? undefined : ctx.getCached(candidate, id);
+      if (m && isComplete(m, ctx)) hits++;
+    }
+    if (hits > refHits || (hits === refHits && hits > 0 && ctx.qualityOf(candidate) > ctx.qualityOf(ref))) {
+      ref = candidate;
+      refHits = hits;
+    }
+  }
+  return ref;
 };

@@ -337,21 +337,28 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
       const bytes = (g: GroupSpec) => g.fileIds.reduce((sum, id) => sum + (allFilesMap.get(id)?.size ?? 0), 0);
       const ordered = [...groups].sort((x, y) => bytes(y) - bytes(x));
       const tally: CompareResult = { measured: 0, cached: 0, skipped: 0, failed: 0 };
+      // Loaded at once: one query per pair is slow when the cache sits on a network share.
+      const pairCache = store.getAllPairMetrics();
       const ctx: CompareContext = {
         files: allFilesMap,
         metadata: new Map([...allMetadataMap].map(([id, r]) => [id, r.metadata])),
         qualityOf,
-        getCached: (a, b) => store.getPairMetrics(a, b),
-        putCached: (m) => store.upsertPairMetrics(m),
+        getCached: (a, b) => pairCache.get(`${a}:${b}`),
+        putCached: (m) => {
+          store.upsertPairMetrics(m);
+          pairCache.set(`${m.referenceFileId}:${m.fileId}`, m);
+        },
+        retryFailed: force,
         vmaf: compare.vmaf,
         deadline: Date.now() + compare.budgetMinutes * 60_000,
       };
       for (const [i, g] of ordered.entries()) {
-        onProgress({ type: 'matching', kind, stage: 'comparing', done: i, candidates: ordered.length });
+        onProgress({ type: 'matching', kind, stage: 'comparing', done: i, candidates: ordered.length,
+          measured: tally.measured, cached: tally.cached, failed: tally.failed });
         const best = await compareGroup(g, ctx, tally);
         if (best !== undefined) preferred.set(g, best);
       }
-      onProgress({ type: 'matching', kind, stage: 'compared', done: tally.measured, candidates: tally.cached, relations: tally.skipped });
+      onProgress({ type: 'matching', kind, stage: 'compared', measured: tally.measured, cached: tally.cached, failed: tally.failed, relations: tally.skipped });
     }
 
     await saveInBatches(profile.strategy, groups, (g) => {

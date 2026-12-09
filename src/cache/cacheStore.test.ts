@@ -323,6 +323,20 @@ describe('pair metrics', () => {
     store.upsertFile({ path: '/b.mp4', size: 2, mtime: 2, mimeType: 'video/mp4' });
     expect(store.getPairMetrics(a, b)).toBeUndefined();
   });
+
+  it('loads every still-valid measurement at once, failures included', () => {
+    const a = store.upsertFile({ path: '/a.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    const b = store.upsertFile({ path: '/b.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    const c = store.upsertFile({ path: '/c.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    store.upsertPairMetrics({ referenceFileId: a, fileId: b, ssim: 0.97 });
+    store.upsertPairMetrics({ referenceFileId: a, fileId: c, failed: true });
+    expect(store.getAllPairMetrics()).toEqual(new Map([
+      [`${a}:${b}`, { referenceFileId: a, fileId: b, ssim: 0.97 }],
+      [`${a}:${c}`, { referenceFileId: a, fileId: c, failed: true }],
+    ]));
+    store.upsertFile({ path: '/c.mp4', size: 2, mtime: 2, mimeType: 'video/mp4' });
+    expect([...store.getAllPairMetrics().keys()]).toEqual([`${a}:${b}`]);
+  });
 });
 
 describe('group details and member metadata', () => {

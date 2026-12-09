@@ -136,6 +136,8 @@ export type PairMetrics = {
   ssim?: number;
   vmaf?: number;
   psnr?: number;
+  /** The measurement failed (unreadable stretch, decoder error); not retried until a file changes. */
+  failed?: boolean;
 };
 
 export type GroupDetails = {
@@ -201,7 +203,7 @@ export type ScanProgressEvent =
   | { type: 'saving'; strategy: string; done: number; total: number }
   /** Grouping files by whole-file fingerprints; per strategy, with progress for the slow ones. */
   | { type: 'grouping'; strategy?: string; done?: number; total?: number }
-  | { type: 'matching'; kind: string; stage: string; files?: number; candidates?: number; done?: number; relations?: number }
+  | { type: 'matching'; kind: string; stage: string; files?: number; candidates?: number; done?: number; relations?: number; measured?: number; cached?: number; failed?: number }
   | { type: 'error'; path: string; strategy: string; message: string }
   | {
       type: 'groups'; count: number; fileCount: number; totalFiles: number; skipped: number; errors: number; ignoredDirs: number; ignoredFiles: number;
