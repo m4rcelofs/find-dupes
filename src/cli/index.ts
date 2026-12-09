@@ -129,7 +129,7 @@ program
       if (event.type === 'file') {
         // Average over the run so far; it settles once a few files have finished.
         const rate = formatRate(event.scannedBytes, Date.now() - startedAt);
-        writeLine(`[${event.current}/${event.total}]${rate ? ` ${rate}` : ''} ${event.path}`);
+        writeLine(`${rate.padStart(10)} [${event.current}/${event.total}] ${event.path}`);
       } else if (event.type === 'grouping') {
         writeLine('Grouping…');
       } else if (event.type === 'matching') {
