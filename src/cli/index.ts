@@ -40,6 +40,14 @@ program.name('find-dupes').version('0.1.0');
 
 const ALL_STRATEGIES = ['exact', 'perceptual', 'metadata', 'audio', 'sequence', 'quality', 'semantic'] as const;
 
+/** What each whole-file grouping strategy looks for, for the scan's status line. */
+const GROUPING_LABELS: Record<string, string> = {
+  exactHash: 'identical files',
+  perceptualImage: 'similar images',
+  perceptualVideo: 'similar videos',
+  audioFingerprint: 'same audio',
+};
+
 const buildStrategies = (selection: string, program: Command): Strategy[] => {
   const selected = selection.split(',').flatMap((s) => (s.trim() === 'all' ? [...ALL_STRATEGIES] : [s.trim()]));
   const unknown = selected.filter((s) => !(ALL_STRATEGIES as readonly string[]).includes(s));
@@ -209,7 +217,10 @@ program
         if (event.files > 0) plan = { bytes: event.bytes, at: Date.now() };
       } else if (event.type === 'grouping') {
         plan = undefined; // every file is done: the bar goes
-        writeLine('Grouping…');
+        const label = event.strategy ? (GROUPING_LABELS[event.strategy] ?? event.strategy) : '';
+        writeLine(event.strategy && event.total
+          ? `Grouping ${label}: ${(event.done ?? 0).toLocaleString('en-US')}/${event.total.toLocaleString('en-US')} files`
+          : 'Grouping…');
       } else if (event.type === 'matching') {
         const what = `Matching ${event.kind} sequences`;
         if (event.stage === 'indexing') writeLine(`${what}: indexing…`);

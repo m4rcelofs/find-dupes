@@ -1,4 +1,5 @@
 import { hammingToSimilarity } from '../strategies/perceptualImage.js';
+import { createYielder } from '../util/yielder.js';
 
 // Convert a hex fingerprint to a Uint32Array once, so the O(n²) loop uses
 // fast integer arithmetic instead of repeated BigInt string conversions.
@@ -70,8 +71,15 @@ export const groupExact = (entries: FingerprintEntry[]): MatchCluster[] => {
  *
  * Similarity score is derived from the minimum Hamming distance in the cluster (closest pair),
  * giving the most conservative figure for the group.
+ *
+ * Async only so a large library (n² comparisons) doesn't freeze the event loop: it pauses
+ * briefly every 50 ms and reports `onProgress(done, total)` as it goes.
  */
-export const groupPerceptual = (entries: FingerprintEntry[], threshold: number): MatchCluster[] => {
+export const groupPerceptual = async (
+  entries: FingerprintEntry[],
+  threshold: number,
+  onProgress: (done: number, total: number) => void = () => {},
+): Promise<MatchCluster[]> => {
   if (entries.length === 0) return [];
 
   // Validate all fingerprints have the same length to avoid hammingDistance throwing
@@ -89,7 +97,13 @@ export const groupPerceptual = (entries: FingerprintEntry[], threshold: number):
   const assigned = new Set<number>();
   const clusters: MatchCluster[] = [];
 
+  const pause = createYielder();
   for (let i = 0; i < entries.length; i++) {
+    const p = pause();
+    if (p) {
+      onProgress(i, entries.length);
+      await p;
+    }
     if (assigned.has(entries[i].fileId)) continue;
 
     const clusterIdxs: number[] = [i];

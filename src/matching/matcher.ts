@@ -5,6 +5,7 @@ import type { Sequence, PairRelation } from '../types.js';
 import { SequenceIndex, VIDEO_INDEX, AUDIO_INDEX, SEMANTIC_INDEX, type IndexConfig } from './index.js';
 import { alignPair, unionLength, VIDEO_ALIGN, AUDIO_ALIGN, SEMANTIC_ALIGN, type AlignConfig } from './align.js';
 import { buildRelations, groupRelations, DEFAULT_RELATIONS, type RelationConfig, type GroupSpec, type AlignedPair } from './relations.js';
+import { createYielder } from '../util/yielder.js';
 
 export type SequenceKind = Sequence['kind'];
 
@@ -70,12 +71,14 @@ const lru = <K, V>(max: number, load: (k: K) => V) => {
   };
 };
 
-export const matchSequences = (
+export const matchSequences = async (
   source: SequenceSource,
   kind: SequenceKind,
   tuning: MatchTuning = {},
   onProgress: MatchProgress = () => {},
-): { groups: GroupSpec[]; relations: PairRelation[]; stats: MatchStats } => {
+): Promise<{ groups: GroupSpec[]; relations: PairRelation[]; stats: MatchStats }> => {
+  // Async so a big library doesn't freeze the event loop: the loops pause every 50 ms.
+  const pause = createYielder();
   const profile = PROFILES[kind];
   const align: AlignConfig = {
     ...profile.align,
@@ -91,10 +94,14 @@ export const matchSequences = (
 
   onProgress('indexing', {});
   const index = new SequenceIndex(profile.index, kind);
-  for (const { fileId, sequence } of source.iterate(kind)) index.add(fileId, sequence);
+  for (const { fileId, sequence } of source.iterate(kind)) {
+    index.add(fileId, sequence);
+    const p = pause();
+    if (p) await p;
+  }
   const stats: MatchStats = { files: index.files, entries: index.entries, candidates: 0, verified: 0, relations: 0 };
 
-  const candidates = index.candidates().sort((x, y) => x.a - y.a || x.b - y.b);
+  const candidates = (await index.candidates()).sort((x, y) => x.a - y.a || x.b - y.b);
   stats.candidates = candidates.length;
   onProgress('candidates', { ...stats });
 
@@ -102,24 +109,26 @@ export const matchSequences = (
   // A pair can verify both ways round when many frames are mirror-symmetric; keep the
   // orientation that matches more of B.
   const byPair = new Map<string, { pair: AlignedPair; shared: number }>();
-  candidates.forEach((c, i) => {
+  for (const [i, c] of candidates.entries()) {
     if (i % 500 === 0) onProgress('aligning', { ...stats, done: i });
+    const p = pause();
+    if (p) await p;
     const A = load(c.a);
     const B = load(c.b);
-    if (!A || !B) return;
+    if (!A || !B) continue;
     // Walk the shorter file's timeline, so each part of it maps to its one best place in
     // the longer file rather than to every place that looks alike.
     const flip = B.durationMs > A.durationMs;
     const [a, b, SA, SB] = flip ? [c.b, c.a, B, A] : [c.a, c.b, A, B];
     const alignment = alignPair(SA, SB, flip ? c.offsets.map((o) => -o) : c.offsets, c.mirrored, align);
-    if (!alignment) return;
+    if (!alignment) continue;
     const shared = unionLength(alignment.segments.map((s) => [s.bStart, s.bEnd]));
     const key = `${c.a}:${c.b}`;
     const prev = byPair.get(key);
     if (!prev || shared > prev.shared) {
       byPair.set(key, { pair: { a, b, durA: SA.durationMs, durB: SB.durationMs, alignment }, shared });
     }
-  });
+  }
   const aligned = [...byPair.values()].map((v) => v.pair);
   stats.verified = aligned.length;
 

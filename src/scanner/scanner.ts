@@ -261,10 +261,12 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
     // Storing them rather than throwing means silent files get a cache hit on re-scans.
     const liveResults = results.filter((r) => liveFileIds.has(r.fileId) && !/^0+$/.test(r.fingerprint));
 
+    onProgress({ type: 'grouping', strategy: strategy.name, done: 0, total: liveResults.length });
     const clusters =
       strategy.name === 'exactHash'
         ? groupExact(liveResults)
-        : groupPerceptual(liveResults, thresholds[strategy.name] ?? 10);
+        : await groupPerceptual(liveResults, thresholds[strategy.name] ?? 10,
+          (done, total) => onProgress({ type: 'grouping', strategy: strategy.name, done, total }));
 
     for (const cluster of clusters) {
       const groupId = store.insertMatchGroup(
@@ -298,7 +300,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
     const profile = PROFILES[kind];
     store.clearMatchGroupsForStrategy(profile.strategy);
     store.clearMatchGroupsForStrategy(profile.partsStrategy);
-    const { groups } = matchSequences(
+    const { groups } = await matchSequences(
       { iterate: (k) => store.iterateSequences(k), get: (id, k) => store.getSequence(id, k) },
       kind,
       matchTuning,

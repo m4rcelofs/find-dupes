@@ -10,7 +10,7 @@ const sourceOf = (seqs: Record<number, Sequence>): SequenceSource => ({
   get: (id) => seqs[id],
 });
 
-it('finds duplicates, contained clips, mirrored copies and partial overlaps in a small library', () => {
+it('finds duplicates, contained clips, mirrored copies and partial overlaps in a small library', async () => {
   const film = randomVideo(600, 1); // 20 minutes
   const other = randomVideo(600, 2);
   const lib: Record<number, Sequence> = {
@@ -23,7 +23,7 @@ it('finds duplicates, contained clips, mirrored copies and partial overlaps in a
     6: joinSequences([cutVideo(other, { from: 100, to: 190 }), randomVideo(300, 9)]),
     7: randomVideo(600, 10),
   };
-  const { groups, stats } = matchSequences(sourceOf(lib), 'video');
+  const { groups, stats } = await matchSequences(sourceOf(lib), 'video');
   expect(stats.files).toBe(7);
 
   const dup = groups.find((g) => g.strategy === 'videoSequence')!;
@@ -44,13 +44,13 @@ it('finds duplicates, contained clips, mirrored copies and partial overlaps in a
   expect(groups.some((g) => g.fileIds.includes(7))).toBe(false);
 });
 
-it('matches audio clips', () => {
+it('matches audio clips', async () => {
   const song = randomAudio(6000, 3);
   const lib: Record<number, Sequence> = {
     1: song,
     2: cutAudio(song, 1000, 2000, 3, 0.5),
     3: randomAudio(6000, 4),
   };
-  const { groups } = matchSequences(sourceOf(lib), 'audio');
+  const { groups } = await matchSequences(sourceOf(lib), 'audio');
   expect(groups.map((g) => [g.strategy, g.fileIds, g.details.relation?.kind])).toEqual([['sharedAudioParts', [1, 2], 'contains']]);
 });

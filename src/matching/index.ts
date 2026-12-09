@@ -31,6 +31,7 @@
 import type { Sequence } from '../types.js';
 import { SAMPLE_SKIP } from '../types.js';
 import { radixOrder } from './radix.js';
+import { createYielder } from '../util/yielder.js';
 
 export type IndexConfig = {
   /** Hash tables (key functions). */
@@ -205,8 +206,12 @@ export class SequenceIndex {
     }
   }
 
-  /** Calls `vote(fileIdxA, fileIdxB, mirrored, bucket)` for every cross-file pair in every usable run. */
-  private forEachVote(vote: (fa: number, fb: number, orient: number, bucket: number) => void): void {
+  /**
+   * Calls `vote(fileIdxA, fileIdxB, mirrored, bucket)` for every cross-file pair in every
+   * usable run. Pauses every 50 ms so a big library doesn't freeze the event loop.
+   */
+  private async forEachVote(vote: (fa: number, fb: number, orient: number, bucket: number) => void): Promise<void> {
+    const pause = createYielder();
     const n = this.entries;
     const files = this.entryFile.view();
     const times = this.entryTime.view();
@@ -220,6 +225,8 @@ export class SequenceIndex {
       const order = radixOrder(keys);
       let s = 0;
       while (s < n) {
+        const p = pause();
+        if (p) await p;
         const k = keys[order[s]];
         let e = s + 1;
         while (e < n && keys[order[e]] === k) e++;
@@ -255,7 +262,7 @@ export class SequenceIndex {
   }
 
   /** Candidate pairs with their dominant offsets. */
-  candidates(): Candidate[] {
+  async candidates(): Promise<Candidate[]> {
     const F = this.fileIds.length;
     if (F < 2) return [];
 
@@ -265,7 +272,7 @@ export class SequenceIndex {
     const mask = (1 << COUNTER_BITS) - 1;
     const cell = (fa: number, fb: number, o: number, bucket: number) =>
       mix32(mix32(fa * 0x9e3779b1 + fb) ^ (bucket * 2 + o)) & mask;
-    this.forEachVote((fa, fb, o, bucket) => {
+    await this.forEachVote((fa, fb, o, bucket) => {
       const c = cell(fa, fb, o, bucket);
       if (counters[c] < 255) counters[c]++;
     });
@@ -273,7 +280,7 @@ export class SequenceIndex {
     // Pass 2: exact tallies for cells that saw at least two votes.
     const OFFSET_SPAN = 1 << 16;
     const tallies = new Map<number, number>();
-    this.forEachVote((fa, fb, o, bucket) => {
+    await this.forEachVote((fa, fb, o, bucket) => {
       if (counters[cell(fa, fb, o, bucket)] < 2) return;
       const b = Math.max(0, Math.min(OFFSET_SPAN - 1, bucket + OFFSET_SPAN / 2));
       const key = ((fa * F + fb) * 2 + o) * OFFSET_SPAN + b;
