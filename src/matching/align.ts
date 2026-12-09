@@ -37,26 +37,47 @@ export type AlignConfig = {
   maxMissRun: number;
   /** Matched samples a segment needs to count. */
   minSegmentSamples: number;
+  /** Matched samples a whole pair needs (at its best offset) to count. */
+  minPairSamples: number;
   /** A segment's end is extended to cover its last sample, by at most this much. */
   maxTailMs: number;
   /** Audio: bit error rate under which a window matches. Unrelated audio sits near 0.5. */
   maxBitErrorRate: number;
   /** Audio: window (samples) for the bit error rate. */
   berWindow: number;
+  /**
+   * Offset specificity (0 = off). A real copy matches far better at its own offset than
+   * shifted by tens of seconds; look-alike footage (the same room, the same kind of
+   * imagery) matches about as well at any offset. With this set, an offset is rejected
+   * when some shift in `contrastShiftsMs` matches more than this fraction of its samples.
+   */
+  offsetContrast: number;
+  contrastShiftsMs: number[];
 };
 
 export const VIDEO_ALIGN: AlignConfig = {
   maxDistance: 14, windowMs: 1500, refineMs: 2000, refineStepMs: 250, maxGapMs: 12_000, gapSpacingFactor: 4,
-  maxMissRun: 2, minSegmentSamples: 2, maxTailMs: 10_000, maxBitErrorRate: 0, berWindow: 0,
+  maxMissRun: 2, minSegmentSamples: 2, minPairSamples: 2, maxTailMs: 10_000, maxBitErrorRate: 0, berWindow: 0,
+  offsetContrast: 0, contrastShiftsMs: [],
 };
 
-export const SEMANTIC_ALIGN: AlignConfig = { ...VIDEO_ALIGN, maxDistance: 10, windowMs: 3000, maxGapMs: 20_000 };
+/**
+ * CLIP hashes say "looks alike", which also holds for different footage of similar things,
+ * so semantic matches must be specific to their offset (see `offsetContrast`).
+ */
+export const SEMANTIC_ALIGN: AlignConfig = {
+  ...VIDEO_ALIGN, maxDistance: 9, windowMs: 3000, maxGapMs: 20_000,
+  // Two similar-looking frames prove nothing; several of them in order do.
+  minPairSamples: 4,
+  offsetContrast: 0.5, contrastShiftsMs: [20_000, 45_000, 90_000],
+};
 
 export const AUDIO_ALIGN: AlignConfig = {
   maxDistance: 0, windowMs: 0, refineMs: 1500, refineStepMs: 0, maxGapMs: 3000, gapSpacingFactor: 0,
   // Each Chromaprint value summarises ~2 s of audio from its time onwards, so the last
   // value of a file accounts for its final seconds.
-  maxMissRun: 24, minSegmentSamples: 24, maxTailMs: 2500, maxBitErrorRate: 0.35, berWindow: 16,
+  maxMissRun: 24, minSegmentSamples: 24, minPairSamples: 24, maxTailMs: 2500, maxBitErrorRate: 0.35, berWindow: 16,
+  offsetContrast: 0, contrastShiftsMs: [],
 };
 
 export type Alignment = {
@@ -233,6 +254,9 @@ export const alignPair = (
     return { offset, flags: flagsVideo(A, B, offset, mirrored, cfg) };
   };
 
+  const specific = (offset: number, score: number) => cfg.contrastShiftsMs.every((shift) =>
+    [offset - shift, offset + shift].every((o) => tryOffset(o).flags.score <= cfg.offsetContrast * score));
+
   const results: Array<{ offset: number; segments: MatchedSegment[]; score: number }> = [];
   for (const candidate of offsets) {
     let best = tryOffset(candidate);
@@ -243,6 +267,8 @@ export const alignPair = (
         if (better(r.flags, best.flags)) best = r;
       }
     }
+    if (best.flags.score < cfg.minPairSamples) continue;
+    if (cfg.offsetContrast > 0 && !specific(best.offset, best.flags.score)) continue;
     const segments = segmentsFromFlags(A, B, best.flags, best.offset, cfg);
     if (segments.length) results.push({ offset: best.offset, segments, score: best.flags.score });
   }

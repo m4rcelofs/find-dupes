@@ -53,7 +53,7 @@ find-dupes scan /Volumes/Photos
 | `--video-threshold <n>` | `10` | Hamming distance threshold for perceptual video matching (0–256) |
 | `--audio-threshold <n>` | `500` | Hamming distance threshold for audio fingerprint matching (0–7680) |
 | `--sequence-distance <n>` | `14` | Video sequences: frame hash distance (0–64) counted as the same frame |
-| `--semantic-distance <n>` | `10` | Semantic sequences: SimHash distance (0–64) counted as the same scene |
+| `--semantic-distance <n>` | `9` | Semantic sequences: SimHash distance (0–64) counted as the same scene |
 | `--audio-error-rate <x>` | `0.35` | Audio sequences: bit error rate (0–1) counted as the same audio; unrelated audio is ~0.5 |
 | `--common-min-files <n>` | `3` | A stretch matched at the same place in this many otherwise-different files (series intros, credits, idents) is ignored |
 | `--overlap-min <seconds>` | `30` | Shortest partial overlap reported (shorter ones still count if they are at least 40% of the shorter file) |
@@ -91,7 +91,7 @@ find-dupes scan /Volumes/Movies --strategies all,semantic --jobs 8
 | `audio` | Videos with the same audio track (Chromaprint/fpcalc): the first 30 s as one fingerprint, plus the full track as a time series that finds shared audio at any offset |
 | `sequence` | Videos sharing content anywhere in their timeline: re-encodes, trimmed copies, clips cut from longer videos, partial overlaps, letterboxed and **mirrored** copies |
 | `quality` | Enrichment and comparison: picture area without black bars, suspected upscales ("fake 4K"), and measured SSIM/VMAF between aligned copies |
-| `semantic` | Opt-in. Copies that look different pixel-for-pixel but show the same scenes (colour grading, overlays, watermarks, re-framing), via CLIP image embeddings. Downloads an 89 MB model on first use |
+| `semantic` | Opt-in. Copies that look different pixel-for-pixel but show the same scenes (colour grading, overlays, watermarks, re-framing), via CLIP image embeddings. Downloads an 89 MB model on first use. CLIP says "looks alike", so a match must also hold only at its own time offset and over several samples; footage that is all alike (one room, one kind of scene) can still produce false matches, so trust `sequence` and `audio` first |
 
 ### How video matching works
 

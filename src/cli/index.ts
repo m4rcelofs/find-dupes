@@ -81,7 +81,7 @@ program
     return n;
   }, 500)
   .option('--sequence-distance <n>', 'Video sequences: frame hash distance counted as the same frame (0-64)', intIn(0, 64), 14)
-  .option('--semantic-distance <n>', 'Semantic sequences: SimHash distance counted as the same scene (0-64)', intIn(0, 64), 10)
+  .option('--semantic-distance <n>', 'Semantic sequences: SimHash distance counted as the same scene (0-64)', intIn(0, 64), 9)
   .option('--audio-error-rate <x>', 'Audio sequences: bit error rate counted as the same audio (0-1)', floatIn(0, 1), 0.35)
   .option('--common-min-files <n>', 'Files sharing one stretch (intro, credits) before it is ignored as boilerplate', intIn(2, 10_000), 3)
   .option('--overlap-min <seconds>', 'Shortest partial overlap reported between two files', intIn(1, 100_000), 30)

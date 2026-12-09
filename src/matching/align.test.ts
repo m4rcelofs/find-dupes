@@ -1,5 +1,5 @@
 import { it, expect, describe } from 'vitest';
-import { alignPair, unionLength, VIDEO_ALIGN, AUDIO_ALIGN } from './align.js';
+import { alignPair, unionLength, VIDEO_ALIGN, AUDIO_ALIGN, SEMANTIC_ALIGN } from './align.js';
 import { SAMPLE_SKIP, type Sequence } from '../types.js';
 import { randomVideo, cutVideo, randomAudio, cutAudio, joinSequences, AUDIO_STEP } from './testSequences.js';
 
@@ -77,6 +77,39 @@ describe('gaps inside a match', () => {
     const [seg] = alignPair(film, B, [0], false, VIDEO_ALIGN)!.segments;
     expect(seg.bStart).toBe(0);
     expect(seg.bEnd).toBeGreaterThanOrEqual(590_000);
+  });
+});
+
+describe('semantic alignment', () => {
+  // Look-alike footage: every sample is a few bits from one base hash (the same room,
+  // the same kind of scene), so any offset matches about as well as any other.
+  const lookAlike = (samples: number, seed: number): Sequence => {
+    const s = randomVideo(samples, seed, 5000);
+    for (let i = 1; i < samples; i++) {
+      s.hashes[i * 4] = s.hashes[0] ^ (1 << (i % 7));
+      s.hashes[i * 4 + 1] = s.hashes[1] ^ (1 << (i % 5));
+    }
+    return s;
+  };
+
+  it('accepts a copy whose scenes change over time', () => {
+    const a = randomVideo(60, 31, 5000);
+    const b = cutVideo(a, { from: 0, to: 60, noise: 3 });
+    expect(alignPair(a, b, [0], false, SEMANTIC_ALIGN)?.segments[0].bEnd).toBeGreaterThan(290_000);
+  });
+
+  it('rejects look-alike footage that matches at every offset', () => {
+    const a = lookAlike(60, 41);
+    const b = cutVideo(a, { from: 0, to: 60, noise: 1 });
+    expect(alignPair(a, b, [0], false, SEMANTIC_ALIGN)).toBeUndefined();
+    expect(alignPair(a, b, [0], false, { ...SEMANTIC_ALIGN, offsetContrast: 0 })).toBeDefined();
+  });
+
+  it('needs several matching samples, not one or two', () => {
+    const a = randomVideo(60, 51, 5000);
+    const twoSamples = cutVideo(a, { from: 10, to: 12 });
+    expect(alignPair(a, twoSamples, [50_000], false, SEMANTIC_ALIGN)).toBeUndefined();
+    expect(alignPair(a, cutVideo(a, { from: 10, to: 16 }), [50_000], false, SEMANTIC_ALIGN)).toBeDefined();
   });
 });
 
