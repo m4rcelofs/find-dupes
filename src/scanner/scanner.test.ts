@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, copyFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, copyFileSync, mkdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCacheStore } from '../cache/cacheStore.js';
 import { createExactHashStrategy } from '../strategies/exactHash.js';
 import { runScan } from './scanner.js';
-import type { Strategy, Sequence } from '../types.js';
+import type { Strategy, Sequence, ScanProgressEvent } from '../types.js';
 import { randomVideo, cutVideo } from '../matching/testSequences.js';
 
 const FIXTURES = join(import.meta.dirname, '../strategies/fixtures');
@@ -144,6 +144,21 @@ describe('strategy versions, shared context, sequences and jobs', () => {
     };
     return s;
   };
+
+  it('reports bytes analysed this run and the folder total', async () => {
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'b.jpg'));
+    const size = statSync(join(root, 'a.jpg')).size;
+    const store = createCacheStore(dbPath);
+    const summary = async () => {
+      let done: Extract<ScanProgressEvent, { type: 'groups' }> | undefined;
+      await runScan({ rootDir: root, store, strategies: [fakeStrategy()], thresholds: {}, onProgress: (e) => { if (e.type === 'groups') done = e; } });
+      return done!;
+    };
+    expect(await summary()).toMatchObject({ scannedBytes: 2 * size, totalBytes: 2 * size });
+    expect(await summary()).toMatchObject({ scannedBytes: 0, totalBytes: 2 * size });
+    store.close();
+  });
 
   it('re-runs a cached strategy when its version changes', async () => {
     copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));

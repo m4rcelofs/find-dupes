@@ -16,6 +16,7 @@ import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
+import { formatBytes } from './format.js';
 
 const intIn = (min: number, max: number) => (v: string): number => {
   const n = Number(v);
@@ -135,7 +136,8 @@ program
         const dupeWord = event.fileCount === 1 ? 'file' : 'files';
         const scanned = event.totalFiles - event.skipped;
         const cacheNote = event.skipped > 0 ? ` (${event.skipped} from cache)` : '';
-        console.log(`Scanned ${scanned} file(s)${cacheNote}. Found ${event.count} duplicate group(s) containing ${event.fileCount} ${dupeWord}.`);
+        console.log(`Scanned ${scanned} file(s), ${formatBytes(event.scannedBytes)}${cacheNote}. Folder total: ${event.totalFiles} file(s), ${formatBytes(event.totalBytes)}.`);
+        console.log(`Found ${event.count} duplicate group(s) containing ${event.fileCount} ${dupeWord}.`);
         if (event.errors > 0) {
           console.log(`Fingerprint errors: ${event.errors} (corrupt files or missing tools).`);
         }

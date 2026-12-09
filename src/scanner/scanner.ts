@@ -90,6 +90,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   let current = 0;
   let skipped = 0;
   let errors = 0;
+  let scannedBytes = 0;
 
   const runStrategies = async (
     file: { path: string; mimeType: string },
@@ -124,11 +125,15 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
         return !cached || cached.version !== (s.version ?? 1);
       });
       if (missing.length === 0) skipped++;
-      else await runStrategies(walkedFile, existing.id, missing);
+      else {
+        scannedBytes += walkedFile.size;
+        await runStrategies(walkedFile, existing.id, missing);
+      }
     } else {
       // New or modified file — invalidate stale results, then upsert
       if (existing) store.invalidateFile(existing.id);
       const fileId = store.upsertFile(walkedFile);
+      scannedBytes += walkedFile.size;
       await runStrategies(walkedFile, fileId, applicable);
     }
   };
@@ -237,5 +242,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
 
   const groups = store.getGroupsWithMembers();
   const fileCount = groups.reduce((sum, g) => sum + g.members.length, 0);
-  onProgress({ type: 'groups', count: groups.length, fileCount, totalFiles: liveFiles.length, skipped, errors, ignoredDirs, ignoredFiles });
+  onProgress({ type: 'groups', count: groups.length, fileCount, totalFiles: liveFiles.length, skipped, errors, ignoredDirs, ignoredFiles,
+    scannedBytes, totalBytes: liveFiles.reduce((sum, f) => sum + f.size, 0),
+  });
 };

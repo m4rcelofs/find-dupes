@@ -183,4 +183,10 @@ export type ScanProgressEvent =
   | { type: 'grouping' }
   | { type: 'matching'; kind: string; stage: string; files?: number; candidates?: number; done?: number; relations?: number }
   | { type: 'error'; path: string; strategy: string; message: string }
-  | { type: 'groups'; count: number; fileCount: number; totalFiles: number; skipped: number; errors: number; ignoredDirs: number; ignoredFiles: number };
+  | {
+      type: 'groups'; count: number; fileCount: number; totalFiles: number; skipped: number; errors: number; ignoredDirs: number; ignoredFiles: number;
+      /** Bytes of the files analysed this run (new, changed, or missing a strategy result). */
+      scannedBytes: number;
+      /** Bytes of every supported file under the root, cached or not. */
+      totalBytes: number;
+    };
