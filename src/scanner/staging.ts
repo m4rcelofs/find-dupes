@@ -37,8 +37,26 @@ export type StagerOptions = {
   maxBytes: number;
   /** Read size. Large sequential reads are what network shares serve fastest. */
   chunkBytes?: number;
-  /** Copies running at once. A couple keeps the link busy without making the NAS seek between many files. */
+  /** Copies of big files running at once. A couple keeps the link busy without making the NAS seek between many files. */
   concurrentCopies?: number;
+  /**
+   * Files up to this size skip the copy queue (they still count against `maxBytes`): a photo
+   * takes a moment to copy and must not wait minutes behind two multi-GB videos.
+   */
+  smallBytes?: number;
+  /** Copies `srcPath` to `dest` and returns its SHA-256. Test seam. */
+  copy?: (srcPath: string, dest: string, chunkBytes: number) => Promise<string>;
+};
+
+/** Reads `srcPath` sequentially in `chunkBytes` reads, writing it to `dest` and hashing it on the way. */
+const copyAndHash = async (srcPath: string, dest: string, chunkBytes: number): Promise<string> => {
+  const hash = createHash('sha256');
+  await pipeline(
+    createReadStream(srcPath, { highWaterMark: chunkBytes }),
+    new Transform({ transform(chunk: Buffer, _enc, cb) { hash.update(chunk); cb(null, chunk); } }),
+    createWriteStream(dest),
+  );
+  return hash.digest('hex');
 };
 
 /**
@@ -47,7 +65,9 @@ export type StagerOptions = {
  * each file once, in large sequential chunks, to a local folder, and hashes it on the way so
  * `exactHash` needs no read at all. The strategies then run on the local copy.
  */
-export const createStager = async ({ dir, maxBytes, chunkBytes = 8 * 1024 * 1024, concurrentCopies = 2 }: StagerOptions): Promise<Stager> => {
+export const createStager = async ({
+  dir, maxBytes, chunkBytes = 8 * 1024 * 1024, concurrentCopies = 2, smallBytes = 64 * 1024 * 1024, copy = copyAndHash,
+}: StagerOptions): Promise<Stager> => {
   await mkdir(dir, { recursive: true });
   // Leftovers of scans that were killed before they could clean up.
   for (const name of await readdir(dir)) {
@@ -67,9 +87,10 @@ export const createStager = async ({ dir, maxBytes, chunkBytes = 8 * 1024 * 1024
 
   const stage = async (srcPath: string, size: number): Promise<StagedFile | null> => {
     if (size > maxBytes) return null;
-    await until(() => usedBytes + size <= maxBytes && copying < concurrentCopies);
+    const queued = size > smallBytes;
+    await until(() => usedBytes + size <= maxBytes && (!queued || copying < concurrentCopies));
     usedBytes += size;
-    copying++;
+    if (queued) copying++;
     const dest = join(sessionDir, `${++counter}${extname(srcPath).toLowerCase()}`);
     let released = false;
     const release = () => {
@@ -80,18 +101,12 @@ export const createStager = async ({ dir, maxBytes, chunkBytes = 8 * 1024 * 1024
       wake();
     };
     try {
-      const hash = createHash('sha256');
-      await pipeline(
-        createReadStream(srcPath, { highWaterMark: chunkBytes }),
-        new Transform({ transform(chunk: Buffer, _enc, cb) { hash.update(chunk); cb(null, chunk); } }),
-        createWriteStream(dest),
-      );
-      return { path: dest, sha256: hash.digest('hex'), release };
+      return { path: dest, sha256: await copy(srcPath, dest, chunkBytes), release };
     } catch (err) {
       release();
       throw err;
     } finally {
-      copying--;
+      if (queued) copying--;
       wake();
     }
   };

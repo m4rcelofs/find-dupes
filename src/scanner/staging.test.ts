@@ -83,3 +83,28 @@ describe('createStager', () => {
     await stager.close();
   });
 });
+
+describe('small files', () => {
+  it('copy without waiting behind big copies', async () => {
+    let finishBig!: () => void;
+    const copy = async (srcPath: string, dest: string) => {
+      if (srcPath.endsWith('big.mkv')) await new Promise<void>((r) => { finishBig = r; });
+      writeFileSync(dest, 'x');
+      return 'hash';
+    };
+    const stager = await createStager({ dir: stageRoot, maxBytes: 10_000_000_000, concurrentCopies: 1, smallBytes: 1_000_000, copy });
+    const big = stager.stage(join(src, 'big.mkv'), 5_000_000_000);
+    const small = await stager.stage(join(src, 'photo.jpg'), 300_000);
+    expect(small).not.toBeNull();
+    small!.release();
+    // A second big file still waits for the slot.
+    let secondBigDone = false;
+    const big2 = stager.stage(join(src, 'big2.mkv'), 2_000_000_000).then((s) => { secondBigDone = true; return s; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(secondBigDone).toBe(false);
+    finishBig();
+    (await big)!.release();
+    (await big2)!.release();
+    await stager.close();
+  });
+});
