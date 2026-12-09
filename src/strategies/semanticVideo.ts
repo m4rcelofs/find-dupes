@@ -68,8 +68,8 @@ const defaultEmbedder = (): Promise<Embedder> =>
 /**
  * Semantic video strategy: CLIP embeddings of frames every few seconds, as 64-bit SimHashes,
  * matched as a time series like `videoSequence`. Finds copies that perceptual hashes miss:
- * re-graded, watermarked, overlaid, mirrored or re-framed versions. Opt-in (needs the model
- * and roughly a second of CPU per ten frames).
+ * re-graded, watermarked, overlaid, mirrored or re-framed versions. The slowest strategy
+ * (needs the model and roughly a second of CPU per ten frames).
  */
 export const createSemanticVideoStrategy = (
   { embed, grab = defaultGrab, probe = probeMedia }: { embed?: Embedder; grab?: GrabFn; probe?: (path: string) => Promise<ProbeData> } = {},

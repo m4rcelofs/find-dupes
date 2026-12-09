@@ -48,7 +48,7 @@ find-dupes scan /Volumes/Photos
 
 | Flag | Default | Description |
 |---|---|---|
-| `--strategies <list>` | `all` | Comma-separated strategies to run: `exact`, `perceptual`, `metadata`, `audio`, `sequence`, `quality`, `semantic`. `all` means everything except `semantic`; combine as `all,semantic` |
+| `--strategies <list>` | `all` | Comma-separated strategies to run: `exact`, `perceptual`, `metadata`, `audio`, `sequence`, `quality`, `semantic`. `all` runs every strategy, including `semantic` |
 | `--image-threshold <n>` | `10` | Hamming distance threshold for perceptual image matching (0–64) |
 | `--video-threshold <n>` | `10` | Hamming distance threshold for perceptual video matching (0–256) |
 | `--audio-threshold <n>` | `500` | Hamming distance threshold for audio fingerprint matching (0–7680) |
@@ -77,8 +77,11 @@ find-dupes scan ~/Photos --strategies all
 # Looser audio matching (more tolerant of re-encodes)
 find-dupes scan ~/Videos --strategies audio --audio-threshold 1000
 
-# Everything, including AI scene matching, with 8 files at a time
-find-dupes scan /Volumes/Movies --strategies all,semantic --jobs 8
+# Everything (including AI scene matching), 8 files at a time
+find-dupes scan /Volumes/Movies --jobs 8
+
+# Everything except the slow CLIP scene matching
+find-dupes scan /Volumes/Movies --strategies exact,perceptual,metadata,audio,sequence,quality
 ```
 
 **Strategies:**
@@ -91,7 +94,7 @@ find-dupes scan /Volumes/Movies --strategies all,semantic --jobs 8
 | `audio` | Videos with the same audio track (Chromaprint/fpcalc): the first 30 s as one fingerprint, plus the full track as a time series that finds shared audio at any offset |
 | `sequence` | Videos sharing content anywhere in their timeline: re-encodes, trimmed copies, clips cut from longer videos, partial overlaps, letterboxed and **mirrored** copies |
 | `quality` | Enrichment and comparison: picture area without black bars, suspected upscales ("fake 4K"), and measured SSIM/VMAF between aligned copies |
-| `semantic` | Opt-in. Copies that look different pixel-for-pixel but show the same scenes (colour grading, overlays, watermarks, re-framing), via CLIP image embeddings. Downloads an 89 MB model on first use. CLIP says "looks alike", so a match must also hold only at its own time offset and over several samples; footage that is all alike (one room, one kind of scene) can still produce false matches, so trust `sequence` and `audio` first |
+| `semantic` | Copies that look different pixel-for-pixel but show the same scenes (colour grading, overlays, watermarks, re-framing), via CLIP image embeddings. Downloads an 89 MB model on first use. CLIP says "looks alike", so a match must also hold only at its own time offset and over several samples; footage that is all alike (one room, one kind of scene) can still produce false matches, so trust `sequence` and `audio` first |
 
 ### How video matching works
 
@@ -131,13 +134,14 @@ smaller one is recommended. That is how a fake 4K upscale loses to the 1080p fil
 | `audio` (fingerprint + sequence, shared fpcalc run) | 0.14 s | 0.9 s |
 | `sequence` | 0.6 s | 6.5 s |
 | `quality` | 0.24 s | 0.37 s |
-| `all`, one file at a time | 1.2 s | 8.8 s |
-| `semantic` (CLIP, extra) | 1.6 s | 15.4 s |
+| all of the above, one file at a time | 1.2 s | 8.8 s |
+| `semantic` (CLIP) | 1.6 s | 15.4 s |
 
-With `--jobs 6`, twelve 56-minute files scan in 35 s including matching and SSIM
-comparison: about **3 s per hour of video**. Hashing for `exact` reads every byte, so on a
+Without `semantic`, `--jobs 6` scans twelve 56-minute files in 35 s including matching and
+SSIM comparison: about **3 s per hour of video**. Hashing for `exact` reads every byte, so on a
 NAS or spinning disk it is bound by the read speed instead. `semantic` runs one CLIP
-inference at a time (it already uses all cores), so it costs roughly 15 s per hour of video.
+inference at a time (it already uses all cores), so it adds roughly 15 s per hour of video
+and dominates a default `all` scan; leave it out of `--strategies` for a faster pass.
 
 **Testing.** `npm run test:e2e` builds a synthetic library with ffmpeg (copies at other
 resolutions and codecs, letterboxed, upscaled, mirrored, with a different soundtrack,

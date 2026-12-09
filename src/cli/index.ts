@@ -34,12 +34,9 @@ const program = new Command();
 program.name('find-dupes').version('0.1.0');
 
 const ALL_STRATEGIES = ['exact', 'perceptual', 'metadata', 'audio', 'sequence', 'quality', 'semantic'] as const;
-/** What `all` means: everything except `semantic`, which downloads a model and is slow. */
-const DEFAULT_STRATEGIES = ALL_STRATEGIES.filter((s) => s !== 'semantic');
 
 const buildStrategies = (selection: string, program: Command): Strategy[] => {
-  // "all" may be combined with extras, e.g. "all,semantic".
-  const selected = selection.split(',').flatMap((s) => (s.trim() === 'all' ? [...DEFAULT_STRATEGIES] : [s.trim()]));
+  const selected = selection.split(',').flatMap((s) => (s.trim() === 'all' ? [...ALL_STRATEGIES] : [s.trim()]));
   const unknown = selected.filter((s) => !(ALL_STRATEGIES as readonly string[]).includes(s));
   if (unknown.length > 0) {
     program.error(`Unknown strategy: ${unknown.join(', ')}. Valid: ${ALL_STRATEGIES.join(', ')}`);
@@ -64,7 +61,7 @@ const buildStrategies = (selection: string, program: Command): Strategy[] => {
 program
   .command('scan <root-dir>')
   .description('Fingerprint files and group duplicates')
-  .option('--strategies <list>', 'Comma-separated: exact,perceptual,metadata,audio,sequence,quality,semantic or "all" (all but semantic; "all,semantic" for everything)', 'all')
+  .option('--strategies <list>', 'Comma-separated: exact,perceptual,metadata,audio,sequence,quality,semantic or "all"', 'all')
   .option('--image-threshold <n>', 'Hamming distance threshold for perceptual images (0-64)', (v) => {
     const n = parseInt(v, 10);
     if (isNaN(n) || n < 0 || n > 64) throw new InvalidArgumentError('Must be an integer between 0 and 64.');
