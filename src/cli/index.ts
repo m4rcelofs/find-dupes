@@ -17,7 +17,8 @@ import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
-import { formatBytes, formatRate, formatElapsed, formatBar, fitWidth } from './format.js';
+import { formatBytes, formatRate, formatElapsed, formatBar } from './format.js';
+import { drawFrame } from './statusArea.js';
 import { describeVolume } from '../scanner/volume.js';
 import { createStager, type Stager } from '../scanner/staging.js';
 
@@ -115,56 +116,54 @@ program
     const isTTY = process.stdout.isTTY ?? false;
 
     const startedAt = Date.now();
-    // Every progress line starts with the time since the scan began. On a terminal it is
-    // redrawn every second, so a long file or a matching stage visibly isn't stuck.
-    // The line is rebuilt on every redraw, so its rates stay current between events.
-    let lastLine: (() => string) | undefined;
-    // Cut to the terminal's width as it is now (the window may have been resized), counting
-    // screen columns: a line that wraps would leave a stale copy above on every redraw.
-    const fit = (s: string) => fitWidth(s, (process.stdout.columns || 80) - 1);
+    // The status block at the bottom of the terminal, redrawn every second so a long file or
+    // a matching stage visibly isn't stuck, and rebuilt each time so its figures stay current.
+    // Its first line starts with the time since the scan began. While files are analysed:
+    //
+    //   1m 05s 231 MB/s (copy) · 206 MB/s (scan)
+    //   ██████████████▌░░░░░░░░░░░░░░░ 48% · 12 GB of 25 GB · 1m 10s left
+    //   [3/40] /Volumes/Movies/film.mkv
+    //
+    // Logs (not a terminal) get one plain line per update instead.
+    let status: (() => string[]) | undefined;
+    let drawn = 0;
 
-    // While files are analysed, a terminal also shows a progress bar on the line below:
-    // bytes analysed of the bytes this run has to analyse (cached files left out).
+    // Bytes analysed of the bytes this run has to analyse (cached files left out).
     let plan: { bytes: number; at: number } | undefined;
     let doneBytes = 0;
-    let barShown = false;
-    const barLine = (): string => {
-      if (!plan) return '';
+    const barLine = (): string | undefined => {
+      if (!plan) return undefined;
       const pct = plan.bytes > 0 ? Math.floor((doneBytes / plan.bytes) * 100) : 100;
       const elapsed = Date.now() - plan.at;
       // Remaining time at the average speed so far; unknown until a file has finished.
       const eta = doneBytes > 0 && doneBytes < plan.bytes
         ? ` · ${formatElapsed(((plan.bytes - doneBytes) / doneBytes) * elapsed)} left`
         : '';
-      return `        ${formatBar(doneBytes, plan.bytes, 30)} ${String(pct).padStart(3)}% · ${formatBytes(doneBytes)} of ${formatBytes(plan.bytes)}${eta}`;
+      return `${formatBar(doneBytes, plan.bytes, 30)} ${pct}% · ${formatBytes(doneBytes)} of ${formatBytes(plan.bytes)}${eta}`;
     };
-    /** Clears the status line, and the bar line under it when one is shown. */
+
+    const width = () => process.stdout.columns || 80;
+    /** Clears the status block, so a permanent line can be printed in its place. */
     const clearLines = () => {
-      if (!isTTY) return;
-      process.stdout.write(barShown ? '\x1b[2K\n\x1b[2K\x1b[1A\r' : '\x1b[2K\r');
-      barShown = false;
+      if (!isTTY || drawn === 0) return;
+      process.stdout.write(drawFrame([], drawn, width()));
+      drawn = 0;
     };
     const render = () => {
-      const line = `${formatElapsed(Date.now() - startedAt).padStart(7)} ${lastLine?.() ?? ''}`;
+      const [first = '', ...rest] = status?.() ?? [];
+      const lines = [`${formatElapsed(Date.now() - startedAt)} ${first}`, ...rest];
       if (!isTTY) {
-        process.stdout.write(`${line}\n`);
+        process.stdout.write(`${lines.join('  ')}\n`);
         return;
       }
-      const bar = barLine();
-      if (bar) {
-        // Status line, bar below it, then back up so the next redraw starts at the status line.
-        process.stdout.write(`\x1b[2K\r${fit(line)}\n\x1b[2K${fit(bar)}\x1b[1A\r`);
-        barShown = true;
-      } else {
-        clearLines();
-        process.stdout.write(fit(line));
-      }
+      process.stdout.write(drawFrame(lines, drawn, width()));
+      drawn = lines.length;
     };
-    const writeLine = (line: string | (() => string)) => {
-      lastLine = typeof line === 'string' ? () => line : line;
+    const writeLine = (line: string | (() => string[])) => {
+      status = typeof line === 'string' ? () => [line] : line;
       render();
     };
-    const ticker = isTTY ? setInterval(() => { if (lastLine) render(); }, 1000) : undefined;
+    const ticker = isTTY ? setInterval(() => { if (status) render(); }, 1000) : undefined;
     ticker?.unref();
 
     // Redraws park the cursor at the start of the status line, where it would show as a block
@@ -198,9 +197,10 @@ program
         doneBytes = scannedBytes;
         writeLine(() => {
           // Average over the run so far; it settles once a few files have finished.
-          const scan = formatRate(scannedBytes, Date.now() - startedAt);
-          if (!stager) return `${scan.padStart(10)} [${current}/${total}] ${path}`;
-          return `${(copyRate() || '–').padStart(10)} (copy) · ${(scan || '–').padStart(10)} (scan) [${current}/${total}] ${path}`;
+          const scan = `${formatRate(scannedBytes, Date.now() - startedAt) || '–'} (scan)`;
+          const speeds = stager ? `${copyRate() || '–'} (copy) · ${scan}` : scan;
+          const bar = isTTY ? barLine() : undefined;
+          return [speeds, ...(bar ? [bar] : []), `[${current}/${total}] ${path}`];
         });
       } else if (event.type === 'planned') {
         if (event.files > 0) plan = { bytes: event.bytes, at: Date.now() };
@@ -236,7 +236,7 @@ program
         if (opts.verbose) {
           clearLines();
           process.stderr.write(`Error [${event.strategy}] ${event.path}: ${event.message}\n`);
-          if (lastLine) render();
+          if (status) render();
         }
       } else {
         clearInterval(ticker);
