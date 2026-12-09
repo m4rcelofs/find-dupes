@@ -121,6 +121,30 @@ The `quality` strategy also measures copies against the best one (SSIM, and VMAF
 `--no-vmaf`). If a smaller copy scores VMAF ≥ 95 against it, the two look the same and the
 smaller one is recommended. That is how a fake 4K upscale loses to the 1080p file it came from.
 
+**Speed.** Measured on an Apple M4 Pro (12 cores), synthetic 1080p H.264:
+
+| Per file | 8 min, 1.5 Mbit/s | 56 min, 3 Mbit/s |
+|---|---|---|
+| `metadata` | 0.03 s | 0.04 s |
+| `exact` (SHA-256, from SSD) | 0.06 s | 0.8 s |
+| `perceptual` (video) | 0.19 s | 0.33 s |
+| `audio` (fingerprint + sequence, shared fpcalc run) | 0.14 s | 0.9 s |
+| `sequence` | 0.6 s | 6.5 s |
+| `quality` | 0.24 s | 0.37 s |
+| `all`, one file at a time | 1.2 s | 8.8 s |
+| `semantic` (CLIP, extra) | 1.6 s | 15.4 s |
+
+With `--jobs 6`, twelve 56-minute files scan in 35 s including matching and SSIM
+comparison: about **3 s per hour of video**. Hashing for `exact` reads every byte, so on a
+NAS or spinning disk it is bound by the read speed instead. `semantic` runs one CLIP
+inference at a time (it already uses all cores), so it costs roughly 15 s per hour of video.
+
+**Testing.** `npm run test:e2e` builds a synthetic library with ffmpeg (copies at other
+resolutions and codecs, letterboxed, upscaled, mirrored, with a different soundtrack,
+trims, clips, a compilation, episodes sharing an intro) and checks every expected relation,
+in about 40 s. `npm run generate:video-corpus -- <dir>` writes the same library to a folder,
+to try the scan and report by hand.
+
 **Threshold → similarity %**
 
 Each threshold is a maximum Hamming distance. To convert to a minimum similarity percentage:
