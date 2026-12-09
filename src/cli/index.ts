@@ -167,6 +167,23 @@ program
     const ticker = isTTY ? setInterval(() => { if (lastLine) render(); }, 1000) : undefined;
     ticker?.unref();
 
+    // Redraws park the cursor at the start of the status line, where it would show as a block
+    // before the timer: hide it while the scan draws, and bring it back however we exit.
+    const showCursor = () => { if (isTTY) process.stdout.write('\x1b[?25h'); };
+    if (isTTY) {
+      process.stdout.write('\x1b[?25l');
+      process.once('exit', showCursor);
+    }
+    // Ctrl-C: Node's default exits without running 'exit' handlers, so handle it, running
+    // every cleanup (--stage registers one) before exiting.
+    const onInterrupt: Array<() => void> = [];
+    process.once('SIGINT', () => {
+      for (const cleanup of onInterrupt) {
+        try { cleanup(); } catch { /* exiting anyway */ }
+      }
+      process.exit(130);
+    });
+
     /** Copy speed while copying (time the copier spent waiting for room doesn't count). */
     const copyRate = () => {
       if (!stager) return '';
@@ -263,7 +280,7 @@ program
       stager = await createStager({ dir: stageDir, maxBytes });
       // Ctrl-C skips the finally below: remove the copies on the way out.
       const s = stager;
-      process.once('SIGINT', () => { s.closeSync(); process.exit(130); });
+      onInterrupt.push(() => s.closeSync());
       stageNote = `Stage dir (up to ${formatBytes(maxBytes)}): ${stager.sessionDir}`;
     }
 
@@ -298,6 +315,7 @@ program
     } finally {
       await stager?.close();
       clearInterval(ticker);
+      showCursor();
       store.close();
     }
   });
