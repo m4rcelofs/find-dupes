@@ -146,7 +146,7 @@ program
           // Average over the run so far; it settles once a few files have finished.
           const scan = formatRate(scannedBytes, Date.now() - startedAt);
           if (!stager) return `${scan.padStart(10)} [${current}/${total}] ${path}`;
-          return `scan ${(scan || '–').padStart(10)} · copy ${(copyRate() || '–').padStart(10)} [${current}/${total}] ${path}`;
+          return `${(copyRate() || '–').padStart(10)} (copy) · ${(scan || '–').padStart(10)} (scan) [${current}/${total}] ${path}`;
         });
       } else if (event.type === 'grouping') {
         writeLine('Grouping…');
