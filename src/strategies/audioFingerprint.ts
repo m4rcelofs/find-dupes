@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { Strategy, StrategyResult, FileInfo } from '../types.js';
-
-const execFileAsync = promisify(execFile);
+import type { MediaContext } from '../media/context.js';
+import { runFpcalcFull, type FpcalcFn } from '../media/chromaprint.js';
+import { fullChromaprint } from './audioSequence.js';
 
 type RunFpcalcFn = (path: string) => Promise<string>;
 
@@ -22,19 +21,12 @@ const MAX_INTEGERS = 240;
  * unsigned so the hex representation is stable. Truncates to MAX_INTEGERS and zero-pads
  * short clips to ensure all fingerprints have the same length (MAX_INTEGERS * 8 hex chars).
  */
-const toFixedHex = (raw: string): string => {
-  const integers = raw.split(',').map((s) => parseInt(s, 10));
-  const truncated = integers.slice(0, MAX_INTEGERS);
-  while (truncated.length < MAX_INTEGERS) truncated.push(0);
-  return truncated.map((n) => (n >>> 0).toString(16).padStart(8, '0')).join('');
-};
-
-const defaultRunFpcalc: RunFpcalcFn = async (path) => {
-  const { stdout } = await execFileAsync('fpcalc', ['-raw', path]);
-  // fpcalc output: "FILE=...\nDURATION=...\nFINGERPRINT=<comma-separated integers>"
-  const match = stdout.match(/^FINGERPRINT=(.+)$/m);
-  if (!match) throw new Error(`fpcalc produced unexpected output for ${path}`);
-  return toFixedHex(match[1].trim());
+export const toFixedHex = (values: ArrayLike<number>): string => {
+  const out: string[] = [];
+  for (let i = 0; i < MAX_INTEGERS; i++) {
+    out.push(((i < values.length ? values[i] : 0) >>> 0).toString(16).padStart(8, '0'));
+  }
+  return out.join('');
 };
 
 /**
@@ -62,12 +54,15 @@ const defaultRunFpcalc: RunFpcalcFn = async (path) => {
  * `runFpcalc` is injectable for testing — pass a mock to avoid requiring fpcalc in CI.
  */
 export const createAudioFingerprintStrategy = (
-  { runFpcalc = defaultRunFpcalc }: { runFpcalc?: RunFpcalcFn } = {},
+  { runFpcalc, fpcalc = runFpcalcFull }: { runFpcalc?: RunFpcalcFn; fpcalc?: FpcalcFn } = {},
 ): Strategy => ({
   name: 'audioFingerprint',
   supportedMimeTypes: ['video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/x-matroska', 'video/webm', 'video/mpeg', 'video/x-realmedia', 'video/x-realmedia-vbr'],
 
-  analyze: async (file: Pick<FileInfo, 'path' | 'mimeType'>): Promise<StrategyResult> => ({
-    fingerprint: await runFpcalc(file.path),
+  analyze: async (file: Pick<FileInfo, 'path' | 'mimeType'>, ctx?: MediaContext): Promise<StrategyResult> => ({
+    // `runFpcalc` (returns the hex fingerprint directly) is kept as a test seam. Otherwise the
+    // first MAX_INTEGERS values of the shared full-length fingerprint are used, so this
+    // strategy and audioSequence decode the audio once between them.
+    fingerprint: runFpcalc ? await runFpcalc(file.path) : toFixedHex(await fullChromaprint(file.path, ctx, fpcalc)),
   }),
 });

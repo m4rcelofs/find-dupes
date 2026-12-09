@@ -1,5 +1,6 @@
 import { it, expect, vi } from 'vitest';
-import { createAudioFingerprintStrategy } from './audioFingerprint.js';
+import { createAudioFingerprintStrategy, toFixedHex } from './audioFingerprint.js';
+import { createMediaContext } from '../media/context.js';
 
 const FAKE_HEX = 'a'.repeat(240 * 8); // 1920-char hex string (mocked pre-converted output)
 const mockRunFpcalc = vi.fn().mockResolvedValue(FAKE_HEX);
@@ -40,4 +41,23 @@ it('propagates fpcalc errors', async () => {
 it('strategy name is audioFingerprint', () => {
   const strategy = createAudioFingerprintStrategy({ runFpcalc: mockRunFpcalc });
   expect(strategy.name).toBe('audioFingerprint');
+});
+
+it('takes the first 240 values of the shared full-length fingerprint', async () => {
+  let calls = 0;
+  const fpcalc = async () => {
+    calls++;
+    return Uint32Array.from({ length: 500 }, (_, i) => i);
+  };
+  const ctx = createMediaContext();
+  const strategy = createAudioFingerprintStrategy({ fpcalc });
+  const result = await strategy.analyze({ path: '/v.mp4', mimeType: 'video/mp4' }, ctx);
+  expect(result.fingerprint).toHaveLength(240 * 8);
+  expect(result.fingerprint.slice(8, 16)).toBe('00000001');
+  await createAudioFingerprintStrategy({ fpcalc }).analyze({ path: '/v.mp4', mimeType: 'video/mp4' }, ctx);
+  expect(calls).toBe(1);
+});
+
+it('zero-pads short fingerprints', () => {
+  expect(toFixedHex([0xffffffff])).toBe('ffffffff' + '0'.repeat(239 * 8));
 });
