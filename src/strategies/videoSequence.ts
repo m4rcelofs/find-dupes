@@ -18,7 +18,8 @@ const BLACK_MEAN = 24;
 
 type SampleFn = (path: string, probe: ProbeData) => Promise<FrameSamples>;
 
-const defaultSample: SampleFn = (path, probe) => {
+/** The keyframe pass for a file, as stored in the media context under 'frameSamples'. */
+export const sampleFrames: SampleFn = (path, probe) => {
   const v = mainVideoStream(probe);
   return extractFrameSamples(path, {
     durationSec: probeDuration(probe),
@@ -92,7 +93,7 @@ export const sequenceFromSamples = (samples: FrameSamples, durationMs: number): 
  * the fingerprint: the fingerprint here is only a summary for the scan cache.
  */
 export const createVideoSequenceStrategy = (
-  { sample = defaultSample, probe = probeMedia }: { sample?: SampleFn; probe?: (path: string) => Promise<ProbeData> } = {},
+  { sample = sampleFrames, probe = probeMedia }: { sample?: SampleFn; probe?: (path: string) => Promise<ProbeData> } = {},
 ): Strategy => ({
   name: 'videoSequence',
   version: 1,

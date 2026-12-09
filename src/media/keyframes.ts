@@ -22,6 +22,8 @@ export type FrameSamples = {
   times: number[];
   /** Picture area without black bars, in sample (96×54) coordinates. Undefined when there are no bars. */
   crop?: Rect;
+  /** The same area in source pixels. */
+  sourceCrop?: Rect;
   /** How the frames were obtained: keyframes only, or decoding every frame. */
   mode: 'keyframes' | 'decode';
 };
@@ -124,15 +126,18 @@ export const extractFrameSamples = async (path: string, opts: ExtractOptions = {
   const duration = opts.durationSec ?? 0;
   const capInterval = duration / MAX_SAMPLES;
 
+  const finish = (r: Awaited<ReturnType<typeof runPass>>, mode: FrameSamples['mode']): FrameSamples => {
+    const crop = cropToSample(r.crop, opts.sourceWidth, opts.sourceHeight);
+    return { pixels: r.pixels, times: r.times, mode, ...(crop ? { crop, sourceCrop: r.crop } : {}) };
+  };
+
   if (duration > 0 && duration < SHORT_FILE_SECONDS) {
-    const r = await runPass(path, false, Math.max(0.5, capInterval), opts);
-    return { ...r, crop: cropToSample(r.crop, opts.sourceWidth, opts.sourceHeight), mode: 'decode' };
+    return finish(await runPass(path, false, Math.max(0.5, capInterval), opts), 'decode');
   }
 
   const r = await runPass(path, true, Math.max(1, capInterval), opts);
   if (duration > 0 && r.times.length < duration / SPARSE_KEYFRAME_SECONDS) {
-    const d = await runPass(path, false, Math.max(2, capInterval), opts);
-    return { ...d, crop: cropToSample(d.crop, opts.sourceWidth, opts.sourceHeight), mode: 'decode' };
+    return finish(await runPass(path, false, Math.max(2, capInterval), opts), 'decode');
   }
-  return { ...r, crop: cropToSample(r.crop, opts.sourceWidth, opts.sourceHeight), mode: 'keyframes' };
+  return finish(r, 'keyframes');
 };
