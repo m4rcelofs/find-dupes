@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatBytes, formatRate, formatElapsed, formatBar, fitWidth } from './format.js';
+import { formatBytes, formatRate, formatElapsed, formatBar, fitWidth, quotePath } from './format.js';
 
 describe('formatBytes', () => {
   it('formats decimal units', () => {
@@ -65,5 +65,13 @@ describe('fitWidth', () => {
     const nfd = 'cafés';
     expect(fitWidth(nfd, 5)).toBe(nfd);
     expect(fitWidth(nfd, 4)).toBe('café');
+  });
+});
+
+describe('quotePath', () => {
+  it('wraps paths in double quotes, escaping shell characters on POSIX', () => {
+    expect(quotePath('/Volumes/My Share/Videos', 'darwin')).toBe('"/Volumes/My Share/Videos"');
+    expect(quotePath('/a/$HOME "x"', 'linux')).toBe('"/a/\\$HOME \\"x\\""');
+    expect(quotePath('C:\\My Videos', 'win32')).toBe('"C:\\My Videos"');
   });
 });

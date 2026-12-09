@@ -16,7 +16,7 @@ import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
-import { formatBytes, formatRate, formatElapsed, formatBar } from './format.js';
+import { formatBytes, formatRate, formatElapsed, formatBar, quotePath } from './format.js';
 import { drawFrame } from './statusArea.js';
 import { describeVolume } from '../scanner/volume.js';
 import { createStager, type Stager } from '../scanner/staging.js';
@@ -275,7 +275,7 @@ program
         if (event.ignoredDirs > 0) {
           console.log(`Ignored ${event.ignoredDirs} dir(s) containing ${event.ignoredFiles} file(s) (.scanignore).`);
         }
-        const reportCmd = opts.db ? `find-dupes report --db ${dbPath}` : `find-dupes report ${absRoot}`;
+        const reportCmd = opts.db ? `find-dupes report --db ${quotePath(dbPath)}` : `find-dupes report ${quotePath(absRoot)}`;
         console.log(`To review: ${reportCmd}`);
       }
     };

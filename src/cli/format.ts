@@ -65,3 +65,11 @@ export const fitWidth = (text: string, width: number): string => {
   }
   return out;
 };
+
+/**
+ * A path in double quotes, for a command the user copies: paths often contain spaces.
+ * On POSIX shells `"`, `$`, `` ` `` and `\` are escaped; Windows paths use `\` as the
+ * separator, so there only the quotes are added.
+ */
+export const quotePath = (path: string, platform: NodeJS.Platform = process.platform): string =>
+  platform === 'win32' ? `"${path}"` : `"${path.replace(/["$`\\]/g, '\\$&')}"`;
