@@ -56,12 +56,12 @@ type ScanOptions = {
  * Runs `worker` over `items` with at most `limit` in flight. Never rejects: workers are
  * expected to handle their own errors (the scanner counts and reports them per file).
  */
-export const runPool = async <T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> => {
+export const runPool = async <T>(items: readonly T[], limit: number, worker: (item: T, index: number) => Promise<void>): Promise<void> => {
   let next = 0;
   const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (next < items.length) {
-      const item = items[next++];
-      await worker(item);
+      const index = next++;
+      await worker(items[index], index);
     }
   });
   await Promise.all(lanes);
@@ -99,26 +99,28 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   let errors = 0;
   let scannedBytes = 0;
 
+  const reportError = (path: string, strategy: string, err: unknown) => {
+    errors++;
+    onProgress({ type: 'error', path, strategy, message: err instanceof Error ? err.message : String(err) });
+  };
+
   const runStrategies = async (
     file: { path: string; mimeType: string; size: number },
     fileId: number,
     toRun: Strategy[],
+    staging: Promise<StagedFile | null> | undefined,
   ): Promise<void> => {
     // One context per file: strategies share its ffprobe output, keyframes and audio print.
     const ctx = createMediaContext();
-    const reportError = (strategy: string, err: unknown) => {
-      errors++;
-      onProgress({ type: 'error', path: file.path, strategy, message: err instanceof Error ? err.message : String(err) });
-    };
 
-    // Copy the file locally once when a strategy is about to read all of it; the tools then
-    // read the copy. A failed copy is reported and the file is read in place instead.
+    // A local copy, when one was made: the tools read it instead of the original. A failed
+    // copy is reported and the file is read in place.
     let staged: StagedFile | null = null;
-    if (stager && toRun.some((s) => s.readsWholeFile)) {
+    if (staging) {
       try {
-        staged = await stager.stage(file.path, file.size);
+        staged = await staging;
       } catch (err) {
-        reportError('staging', err);
+        reportError(file.path, 'staging', err);
       }
     }
     if (staged) {
@@ -134,7 +136,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
           if (result.sequence) store.upsertSequence(fileId, result.sequence);
           store.upsertStrategyResult(fileId, strategy.name, result.fingerprint, result.metadata ?? {}, strategy.version ?? 1);
         } catch (err) {
-          reportError(strategy.name, err);
+          reportError(file.path, strategy.name, err);
         }
       }
     } finally {
@@ -142,31 +144,66 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
     }
   };
 
-  const processFile = async (walkedFile: typeof liveFiles[number]): Promise<void> => {
-    current++;
-    onProgress({ type: 'file', path: walkedFile.path, current, total: liveFiles.length, scannedBytes });
-
+  // Cache check for every file up front, so the copier knows which files will be read.
+  const plans = liveFiles.map((walkedFile) => {
     const existing = store.getFileByPath(walkedFile.path);
     const applicable = strategies.filter((s) => strategyApplies(s, walkedFile.mimeType));
-
     if (!force && existing && existing.size === walkedFile.size && existing.mtime === walkedFile.mtime) {
       // File unchanged — only run strategies with no cached result, or one from an older version.
       const missing = applicable.filter((s) => {
         const cached = store.getStrategyResult(existing.id, s.name);
         return !cached || cached.version !== (s.version ?? 1);
       });
-      if (missing.length === 0) skipped++;
-      else {
-        await runStrategies(walkedFile, existing.id, missing);
-        scannedBytes += walkedFile.size;
-      }
-    } else {
-      // New or modified file — invalidate stale results, then upsert
-      if (existing) store.invalidateFile(existing.id);
-      const fileId = store.upsertFile(walkedFile);
-      await runStrategies(walkedFile, fileId, applicable);
-      scannedBytes += walkedFile.size;
+      return { existing, toRun: missing, changed: false };
     }
+    // New or modified file: its stale results are dropped and everything runs.
+    return { existing, toRun: applicable, changed: true };
+  });
+
+  // With a stager, a copier walks the files in scan order and copies those about to have a
+  // strategy read all of them, staying up to `lookahead` files ahead of the workers. The
+  // network then keeps copying while the CPU analyses, instead of each worker copying its
+  // own file and leaving the link idle meanwhile. The stager's space budget bounds it too.
+  const staging = new Map<number, Promise<StagedFile | null>>();
+  let taken = 0;
+  let wakeCopier: (() => void) | undefined;
+  if (stager) {
+    const lookahead = Math.max(1, jobs) * 2 + 2;
+    void (async () => {
+      for (let i = 0; i < plans.length; i++) {
+        if (!plans[i].toRun.some((s) => s.readsWholeFile)) continue;
+        while (i >= taken + lookahead) await new Promise<void>((r) => { wakeCopier = r; });
+        const copy = stager.stage(liveFiles[i].path, liveFiles[i].size);
+        copy.catch(() => {}); // reported by the worker that awaits it
+        staging.set(i, copy);
+      }
+    })();
+  }
+
+  const processFile = async (walkedFile: typeof liveFiles[number], index: number): Promise<void> => {
+    current++;
+    taken = index + 1;
+    wakeCopier?.();
+    onProgress({ type: 'file', path: walkedFile.path, current, total: liveFiles.length, scannedBytes });
+
+    const { existing, toRun, changed } = plans[index];
+    if (toRun.length === 0) {
+      skipped++;
+      return;
+    }
+    let fileId = existing?.id;
+    if (changed || fileId === undefined) {
+      if (existing) store.invalidateFile(existing.id);
+      fileId = store.upsertFile(walkedFile);
+    }
+    // The copier only starts a copy once the file is within reach, so it may not have got
+    // here yet: wait for it rather than read the original in parallel.
+    let copy = staging.get(index);
+    if (stager && !copy && toRun.some((s) => s.readsWholeFile)) {
+      while (!(copy = staging.get(index))) await new Promise((r) => setTimeout(r, 5));
+    }
+    await runStrategies(walkedFile, fileId, toRun, copy);
+    scannedBytes += walkedFile.size;
   };
 
   await runPool(liveFiles, Math.max(1, jobs), processFile);

@@ -1,9 +1,7 @@
-import { createReadStream, createWriteStream, rmSync, unlinkSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createReadStream, rmSync, unlinkSync } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { extname, join } from 'node:path';
-import { Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 
 /** Every scan stages into its own `<dir>/find-dupes-staging-XXXXXX`; only these are ever removed. */
 export const STAGING_PREFIX = 'find-dupes-staging-';
@@ -21,6 +19,7 @@ export type Stager = {
   sessionDir: string;
   /**
    * Copies `srcPath` into the session folder, waiting until `size` fits in the budget.
+   * Space is reserved in call order, so call in the order the copies will be used.
    * Null when the file alone is bigger than the budget: read it in place instead.
    */
   stage: (srcPath: string, size: number) => Promise<StagedFile | null>;
@@ -35,7 +34,7 @@ export type StagerOptions = {
   dir: string;
   /** Most bytes staged at once. */
   maxBytes: number;
-  /** Read size. Large sequential reads are what network shares serve fastest. */
+  /** Read size when hashing the local copy. */
   chunkBytes?: number;
   /** Copies of big files running at once. A couple keeps the link busy without making the NAS seek between many files. */
   concurrentCopies?: number;
@@ -48,22 +47,24 @@ export type StagerOptions = {
   copy?: (srcPath: string, dest: string, chunkBytes: number) => Promise<string>;
 };
 
-/** Reads `srcPath` sequentially in `chunkBytes` reads, writing it to `dest` and hashing it on the way. */
+/**
+ * Copies with the system's own file copy (copyfile on macOS, CopyFileW on Windows,
+ * copy_file_range on Linux), which keeps several reads in flight: as fast as `cp`, where
+ * reading one chunk at a time from an SMB share ran at a tenth of the link speed. The local
+ * copy is then hashed, at SSD speed.
+ */
 const copyAndHash = async (srcPath: string, dest: string, chunkBytes: number): Promise<string> => {
+  await copyFile(srcPath, dest);
   const hash = createHash('sha256');
-  await pipeline(
-    createReadStream(srcPath, { highWaterMark: chunkBytes }),
-    new Transform({ transform(chunk: Buffer, _enc, cb) { hash.update(chunk); cb(null, chunk); } }),
-    createWriteStream(dest),
-  );
+  for await (const chunk of createReadStream(dest, { highWaterMark: chunkBytes })) hash.update(chunk as Buffer);
   return hash.digest('hex');
 };
 
 /**
  * Network shares are slow to read the way the strategies read: ffmpeg and fpcalc each read
- * the whole file again, in small requests that each pay a network round trip. A stager reads
- * each file once, in large sequential chunks, to a local folder, and hashes it on the way so
- * `exactHash` needs no read at all. The strategies then run on the local copy.
+ * the whole file again, in small requests that each pay a network round trip. A stager copies
+ * each file once to a local folder and hashes the copy, so `exactHash` needs no read of the
+ * original at all. The strategies then run on the local copy.
  */
 export const createStager = async ({
   dir, maxBytes, chunkBytes = 8 * 1024 * 1024, concurrentCopies = 2, smallBytes = 64 * 1024 * 1024, copy = copyAndHash,
@@ -78,6 +79,9 @@ export const createStager = async ({
   let usedBytes = 0;
   let copying = 0;
   let counter = 0;
+  // Tickets make space reservations first come, first served.
+  let nextTicket = 0;
+  let serving = 0;
   const waiters: Array<() => void> = [];
   /** Wakes every waiter to re-check its condition; cheap at the handful of workers a scan runs. */
   const wake = () => waiters.splice(0).forEach((w) => w());
@@ -87,10 +91,18 @@ export const createStager = async ({
 
   const stage = async (srcPath: string, size: number): Promise<StagedFile | null> => {
     if (size > maxBytes) return null;
-    const queued = size > smallBytes;
-    await until(() => usedBytes + size <= maxBytes && (!queued || copying < concurrentCopies));
+    // Reserve space in call order: a later file must not take space an earlier one is waiting
+    // for. Then big files wait for a copy slot; small ones copy straight away.
+    const ticket = nextTicket++;
+    await until(() => serving === ticket && usedBytes + size <= maxBytes);
     usedBytes += size;
-    if (queued) copying++;
+    serving++;
+    wake();
+    const queued = size > smallBytes;
+    if (queued) {
+      await until(() => copying < concurrentCopies);
+      copying++;
+    }
     const dest = join(sessionDir, `${++counter}${extname(srcPath).toLowerCase()}`);
     let released = false;
     const release = () => {

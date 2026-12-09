@@ -108,3 +108,21 @@ describe('small files', () => {
     await stager.close();
   });
 });
+
+describe('ordering', () => {
+  it('reserves space in request order, so a later file cannot take space an earlier one waits for', async () => {
+    const order: string[] = [];
+    const copy = async (srcPath: string, dest: string) => { order.push(srcPath.split('/').pop()!); writeFileSync(dest, 'x'); return 'h'; };
+    const stager = await createStager({ dir: stageRoot, maxBytes: 1000, smallBytes: 100, copy });
+    const first = await stager.stage(join(src, 'held.mkv'), 800);
+    const big = stager.stage(join(src, 'big.mkv'), 900); // must wait for `first`
+    const small = stager.stage(join(src, 'small.jpg'), 50); // fits now, but is behind `big`
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(['held.mkv']);
+    first!.release();
+    (await big)!.release();
+    (await small)!.release();
+    expect(order).toEqual(['held.mkv', 'big.mkv', 'small.jpg']);
+    await stager.close();
+  });
+});

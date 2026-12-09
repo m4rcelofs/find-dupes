@@ -310,6 +310,31 @@ describe('local staging', () => {
     rmSync(stageDir, { recursive: true, force: true });
   });
 
+  it('copies the next files while the current one is analysed', async () => {
+    for (const n of ['a', 'b', 'c']) copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, `${n}.jpg`));
+    const stageDir = mkdtempSync(join(tmpdir(), 'find-dupes-stage-'));
+    const real = await createStager({ dir: stageDir, maxBytes: 1_000_000 });
+    const requested: string[] = [];
+    const stager = { ...real, stage: (p: string, size: number) => { requested.push(p); return real.stage(p, size); } };
+    const seenAhead: number[] = [];
+    const slow: Strategy = {
+      name: 'slow', supportedMimeTypes: ['image/*'], readsWholeFile: true,
+      analyze: async () => {
+        await new Promise((r) => setTimeout(r, 30));
+        seenAhead.push(requested.length);
+        return { fingerprint: 'x' };
+      },
+    };
+    const store = createCacheStore(dbPath);
+    await runScan({ rootDir: root, store, strategies: [slow], thresholds: {}, jobs: 1, stager, onProgress: () => {} });
+    // While the first file was analysed, the other two had already been asked for.
+    expect(seenAhead[0]).toBe(3);
+    expect(readdirSync(real.sessionDir)).toEqual([]);
+    store.close();
+    await real.close();
+    rmSync(stageDir, { recursive: true, force: true });
+  });
+
   it('reads in place when no strategy to run reads the whole file', async () => {
     copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
     const stageDir = mkdtempSync(join(tmpdir(), 'find-dupes-stage-'));
