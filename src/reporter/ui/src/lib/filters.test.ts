@@ -31,8 +31,8 @@ describe('availableStrategies', () => {
   it('counts groups per strategy', () => {
     const groups = counts('exactHash', 'exactHash', 'audioFingerprint');
     expect(availableStrategies(groups)).toEqual([
-      { strategy: 'exactHash', label: 'Exact match', count: 2 },
-      { strategy: 'audioFingerprint', label: 'Audio', count: 1 },
+      { strategy: 'exactHash', label: 'Exact match', count: 2, bytes: 0 },
+      { strategy: 'audioFingerprint', label: 'Audio', count: 1, bytes: 0 },
     ]);
   });
 

@@ -30,7 +30,9 @@ describe('review queue', () => {
     expect(ids(page.groups)).toEqual([1, 2]);
     expect(page.remaining).toBe(4);
     expect(page.strategies).toEqual([
-      { strategy: 'exactHash', count: 1 }, { strategy: 'videoSequence', count: 2 }, { strategy: 'perceptualImage', count: 1 },
+      { strategy: 'exactHash', count: 1, bytes: 700 },
+      { strategy: 'videoSequence', count: 2, bytes: 500 },
+      { strategy: 'perceptualImage', count: 1, bytes: 50 },
     ]);
   });
 

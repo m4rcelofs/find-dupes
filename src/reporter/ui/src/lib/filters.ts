@@ -1,4 +1,5 @@
-export type StrategyOption = { strategy: string; label: string; count: number };
+/** `bytes`: space freed by keeping only the recommended copy in each group (0 when unknown). */
+export type StrategyOption = { strategy: string; label: string; count: number; bytes: number };
 
 const LABELS: Record<string, string> = {
   exactHash: 'Exact match',
@@ -32,11 +33,11 @@ export const strategyLabel = (strategy: string): string => LABELS[strategy] ?? s
  * display order. Counts come from the server over every strategy, so they stay stable while
  * filtering instead of collapsing to zero the moment a box is unchecked.
  */
-export const availableStrategies = (counts: readonly { strategy: string; count: number }[]): StrategyOption[] =>
+export const availableStrategies = (counts: readonly { strategy: string; count: number; bytes?: number }[]): StrategyOption[] =>
   counts
     .filter((c) => c.count > 0)
     .sort((a, b) => rank(a.strategy) - rank(b.strategy) || a.strategy.localeCompare(b.strategy))
-    .map(({ strategy, count }) => ({ strategy, label: strategyLabel(strategy), count }));
+    .map(({ strategy, count, bytes = 0 }) => ({ strategy, label: strategyLabel(strategy), count, bytes }));
 
 /**
  * Intersects a persisted selection with what the current database actually offers,

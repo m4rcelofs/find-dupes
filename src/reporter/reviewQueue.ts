@@ -10,9 +10,13 @@
  * same rule `getGroupsWithMembers` uses, so the queue matches what a reload would give.
  */
 import type { Decision, GroupWithMembers } from '../types.js';
-import { sortByGain, visibleMembers } from '../review/order.js';
+import { reclaimableBytes, sortByGain, visibleMembers } from '../review/order.js';
 
-export type StrategyCount = { strategy: string; count: number };
+/**
+ * Groups left for one strategy, and the bytes freed by keeping only each group's
+ * recommended copy. Groups of files sharing only parts have no recommendation and add 0.
+ */
+export type StrategyCount = { strategy: string; count: number; bytes: number };
 
 export type ReviewPage = {
   /** The next groups to review, in order: the first is shown, the rest can be preloaded. */
@@ -39,13 +43,18 @@ export const createReviewQueue = (load: () => GroupWithMembers[]) => {
   /** The next `count` groups among `strategies` (every strategy when null). */
   const next = (strategies: readonly string[] | null, count = 2): ReviewPage => {
     const list = current();
-    const counts = new Map<string, number>();
-    for (const g of list) counts.set(g.strategy, (counts.get(g.strategy) ?? 0) + 1);
+    const counts = new Map<string, StrategyCount>();
+    for (const g of list) {
+      const c = counts.get(g.strategy) ?? { strategy: g.strategy, count: 0, bytes: 0 };
+      c.count++;
+      c.bytes += reclaimableBytes(g) ?? 0;
+      counts.set(g.strategy, c);
+    }
     const shown = strategies ? list.filter((g) => strategies.includes(g.strategy)) : list;
     return {
       groups: sortByGain(shown).slice(0, count),
       remaining: shown.length,
-      strategies: [...counts].map(([strategy, n]) => ({ strategy, count: n })),
+      strategies: [...counts.values()],
     };
   };
 

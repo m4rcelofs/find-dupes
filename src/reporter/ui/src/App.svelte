@@ -3,6 +3,7 @@
   import { fetchReview, preloadGroup, commitDeletes, fetchPendingCount, type CommitResult, type ReviewPage } from './lib/api.js';
   import { formatCommitProgress } from './lib/progress.js';
   import { availableStrategies, reconcileSelection } from './lib/filters.js';
+  import { formatBytes } from '../../../cli/format.js';
   import GroupView from './lib/GroupView.svelte';
 
   let page = $state<ReviewPage | null>(null);
@@ -177,13 +178,17 @@
   {#if strategies.length > 1}
     <div class="filters">
       {#each strategies as option (option.strategy)}
-        <label class="filter" class:on={selectedStrategies.includes(option.strategy)}>
+        <label
+          class="filter"
+          class:on={selectedStrategies.includes(option.strategy)}
+          title={option.bytes ? 'Groups left, and the space freed by keeping only the recommended copy in each' : 'Groups left'}
+        >
           <input
             type="checkbox"
             checked={selectedStrategies.includes(option.strategy)}
             onchange={() => toggleStrategy(option.strategy)}
           />
-          {option.label} ({option.count})
+          {option.label} ({option.count.toLocaleString('en-US')}{option.bytes ? ` · ${formatBytes(option.bytes)}` : ''})
         </label>
       {/each}
     </div>

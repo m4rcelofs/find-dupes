@@ -48,7 +48,7 @@ describe('GET /api/review', () => {
     const first = await request(app).get('/api/review');
     expect(first.status).toBe(200);
     expect(first.body.groups.map((g: { id: number }) => g.id)).toEqual([groupId]);
-    expect(first.body).toMatchObject({ remaining: 1, strategies: [{ strategy: 'exactHash', count: 1 }] });
+    expect(first.body).toMatchObject({ remaining: 1, strategies: [{ strategy: 'exactHash', count: 1, bytes: 800 }] });
 
     await request(app).post(`/api/groups/${groupId}/action`).send({ decisions: { [id1]: 'keep', [id2]: 'delete' } });
     const after = await request(app).get('/api/review');
