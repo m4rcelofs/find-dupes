@@ -126,3 +126,21 @@ describe('ordering', () => {
     await stager.close();
   });
 });
+
+describe('stats', () => {
+  it('counts bytes copied and only the time spent copying', async () => {
+    const copy = async (_src: string, dest: string) => { await new Promise((r) => setTimeout(r, 40)); writeFileSync(dest, 'x'); return 'h'; };
+    const stager = await createStager({ dir: stageRoot, maxBytes: 10_000, copy });
+    expect(stager.stats()).toEqual({ copiedBytes: 0, copyingMs: 0 });
+    const [a, b] = await Promise.all([stager.stage(join(src, 'a.mp4'), 300), stager.stage(join(src, 'b.mp4'), 200)]);
+    await new Promise((r) => setTimeout(r, 60)); // idle: not counted
+    const { copiedBytes, copyingMs } = stager.stats();
+    expect(copiedBytes).toBe(500);
+    // The two copies overlapped: about 40 ms of copying, not 80, and not the idle 60.
+    expect(copyingMs).toBeGreaterThanOrEqual(35);
+    expect(copyingMs).toBeLessThan(75);
+    a!.release();
+    b!.release();
+    await stager.close();
+  });
+});

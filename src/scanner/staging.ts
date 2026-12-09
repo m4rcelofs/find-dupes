@@ -27,6 +27,11 @@ export type Stager = {
   close: () => Promise<void>;
   /** Synchronous `close`, for process exit handlers. */
   closeSync: () => void;
+  /**
+   * Bytes copied so far, and the time during which at least one copy was running: their
+   * ratio is the copy speed, unaffected by time the copier spent waiting for room.
+   */
+  stats: () => { copiedBytes: number; copyingMs: number };
 };
 
 export type StagerOptions = {
@@ -79,6 +84,10 @@ export const createStager = async ({
   let usedBytes = 0;
   let copying = 0;
   let counter = 0;
+  let copiedBytes = 0;
+  let active = 0; // copies running, small ones included
+  let copyingMs = 0;
+  let busySince = 0;
   // Tickets make space reservations first come, first served.
   let nextTicket = 0;
   let serving = 0;
@@ -112,12 +121,16 @@ export const createStager = async ({
       usedBytes -= size;
       wake();
     };
+    if (active++ === 0) busySince = Date.now();
     try {
-      return { path: dest, sha256: await copy(srcPath, dest, chunkBytes), release };
+      const sha256 = await copy(srcPath, dest, chunkBytes);
+      copiedBytes += size;
+      return { path: dest, sha256, release };
     } catch (err) {
       release();
       throw err;
     } finally {
+      if (--active === 0) copyingMs += Date.now() - busySince;
       if (queued) copying--;
       wake();
     }
@@ -128,5 +141,6 @@ export const createStager = async ({
     stage,
     close: () => rm(sessionDir, { recursive: true, force: true }),
     closeSync: () => rmSync(sessionDir, { recursive: true, force: true }),
+    stats: () => ({ copiedBytes, copyingMs: copyingMs + (active > 0 ? Date.now() - busySince : 0) }),
   };
 };

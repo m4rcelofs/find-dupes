@@ -118,24 +118,36 @@ program
     const startedAt = Date.now();
     // Every progress line starts with the time since the scan began. On a terminal it is
     // redrawn every second, so a long file or a matching stage visibly isn't stuck.
-    let lastLine = '';
+    // The line is rebuilt on every redraw, so its rates stay current between events.
+    let lastLine: (() => string) | undefined;
     const render = () => {
-      const line = `${formatElapsed(Date.now() - startedAt).padStart(7)} ${lastLine}`;
+      const line = `${formatElapsed(Date.now() - startedAt).padStart(7)} ${lastLine?.() ?? ''}`;
       const out = line.length > cols ? line.slice(0, cols) : line;
       process.stdout.write(isTTY ? `\x1b[2K\r${out}` : `${line}\n`);
     };
-    const writeLine = (line: string) => {
-      lastLine = line;
+    const writeLine = (line: string | (() => string)) => {
+      lastLine = typeof line === 'string' ? () => line : line;
       render();
     };
     const ticker = isTTY ? setInterval(() => { if (lastLine) render(); }, 1000) : undefined;
     ticker?.unref();
 
+    /** Copy speed while copying (time the copier spent waiting for room doesn't count). */
+    const copyRate = () => {
+      if (!stager) return '';
+      const { copiedBytes, copyingMs } = stager.stats();
+      return formatRate(copiedBytes, copyingMs);
+    };
+
     const onProgress = (event: ScanProgressEvent) => {
       if (event.type === 'file') {
-        // Average over the run so far; it settles once a few files have finished.
-        const rate = formatRate(event.scannedBytes, Date.now() - startedAt);
-        writeLine(`${rate.padStart(10)} [${event.current}/${event.total}] ${event.path}`);
+        const { current, total, path, scannedBytes } = event;
+        writeLine(() => {
+          // Average over the run so far; it settles once a few files have finished.
+          const scan = formatRate(scannedBytes, Date.now() - startedAt);
+          if (!stager) return `${scan.padStart(10)} [${current}/${total}] ${path}`;
+          return `scan ${(scan || '–').padStart(10)} · copy ${(copyRate() || '–').padStart(10)} [${current}/${total}] ${path}`;
+        });
       } else if (event.type === 'grouping') {
         writeLine('Grouping…');
       } else if (event.type === 'matching') {
@@ -160,6 +172,10 @@ program
         const rate = formatRate(event.scannedBytes, elapsed);
         const timing = ` in ${formatElapsed(elapsed)}${rate ? `, ${rate}` : ''}`;
         console.log(`Scanned ${scanned} file(s), ${formatBytes(event.scannedBytes)}${cacheNote}${timing}. Folder total: ${event.totalFiles} file(s), ${formatBytes(event.totalBytes)}.`);
+        if (stager) {
+          const { copiedBytes, copyingMs } = stager.stats();
+          if (copiedBytes > 0) console.log(`Copied ${formatBytes(copiedBytes)} from the share at ${copyRate()} (${formatElapsed(copyingMs)} spent copying).`);
+        }
         console.log(`Found ${event.count} duplicate group(s) containing ${event.fileCount} ${dupeWord}.`);
         if (event.errors > 0) {
           console.log(`Fingerprint errors: ${event.errors} (corrupt files or missing tools).`);
