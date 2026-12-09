@@ -7,6 +7,8 @@
     member: MemberWithFile;
     decision: 'keep' | 'delete' | 'none';
     onKeep: () => void;
+    /** Key that presses Keep, shown on the button (e.g. '←'). */
+    keepKey?: string;
     onDelete: () => void;
     isBest: boolean;
     badgeLabel: string;
@@ -19,7 +21,7 @@
     metric?: string | null;
   };
 
-  const { member, decision, onKeep, onDelete, isBest, badgeLabel, strategy, segments = [], mirrored = false, metric = null }: Props = $props();
+  const { member, decision, onKeep, keepKey, onDelete, isBest, badgeLabel, strategy, segments = [], mirrored = false, metric = null }: Props = $props();
 
   const hashLabel: Record<string, string> = {
     exactHash: 'SHA-256',
@@ -133,7 +135,7 @@
   </div>
 
   <div class="actions">
-    <button class="keep-btn" class:active={decision === 'keep'} onclick={onKeep}>Keep</button>
+    <button class="keep-btn" class:active={decision === 'keep'} onclick={onKeep}>Keep{keepKey ? ` (${keepKey})` : ''}</button>
     <button class="del-btn" class:active={decision === 'delete'} onclick={onDelete}>Delete</button>
   </div>
 </div>

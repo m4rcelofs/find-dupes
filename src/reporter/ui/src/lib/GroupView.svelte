@@ -176,9 +176,14 @@
   // one cannot decide the group behind it.
   const isControlTarget = (target: EventTarget | null) =>
     target instanceof HTMLElement
-    && target.closest('button, input, select, textarea, [contenteditable="true"]') !== null;
+    && target.closest('button, input, select, textarea, video, audio, [contenteditable="true"]') !== null;
 
-  // Keyboard shortcuts: Enter = confirm, k = keep all, s = skip.
+  // With exactly two cards side by side, ← and → press the left and right card's Keep.
+  const keepFor = (fileId: number) => (isExact ? () => onKeepExact(fileId) : () => setDecision(fileId, 'keep'));
+  const sideKeys = visibleMembers.length === 2 ? ['←', '→'] : [];
+
+  // Keyboard shortcuts: Enter = confirm, k = keep all, s = skip, ←/→ = keep left/right.
+  // Focused videos are skipped by isControlTarget, so their arrow keys still seek.
   $effect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return; // ⌘S must save the page, not skip
@@ -187,6 +192,10 @@
       if (e.key === 'k') onKeepAll();
       if (e.key === 's') onSkip();
       if (e.key === 'p' && videoOrder.length >= 2) togglePlayAll();
+      if (sideKeys.length && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault(); // don't also scroll the page sideways
+        keepFor(visibleMembers[e.key === 'ArrowLeft' ? 0 : 1].fileId)();
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
@@ -213,14 +222,15 @@
   {/if}
 
   <div class="cards" bind:this={cardsEl}>
-    {#each visibleMembers as member (member.fileId)}
+    {#each visibleMembers as member, i (member.fileId)}
       <FileCard
         {member}
         strategy={group.strategy}
         decision={decisions[String(member.fileId)] ?? 'none'}
         isBest={!isExact && !isParts && member.fileId === bestMemberId}
         badgeLabel={isExact || isParts ? '' : getBadgeLabel(member)}
-        onKeep={isExact ? () => onKeepExact(member.fileId) : () => setDecision(member.fileId, 'keep')}
+        onKeep={keepFor(member.fileId)}
+        keepKey={sideKeys[i]}
         onDelete={() => setDecision(member.fileId, 'delete')}
         segments={timelineFor(group, member.fileId)}
         mirrored={isMirrored(group, member.fileId)}
