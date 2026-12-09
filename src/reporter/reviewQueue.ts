@@ -10,7 +10,7 @@
  * same rule `getGroupsWithMembers` uses, so the queue matches what a reload would give.
  */
 import type { Decision, GroupWithMembers } from '../types.js';
-import { bestMemberId, reclaimableBytes, sortByGain, visibleMembers } from '../review/order.js';
+import { comparesByQuality, reclaimableBytes, sortByGain, visibleMembers } from '../review/order.js';
 
 /** The only strategy cleaned up in bulk: its files are byte-for-byte identical. */
 const EXACT = 'exactHash';
@@ -97,15 +97,31 @@ export const createReviewQueue = (load: () => GroupWithMembers[]) => {
    * a similar-looking match is never decided in bulk. A copy kept in another group is
    * always kept (and is the one chosen to keep, when there is one), since any delete
    * decision would otherwise send it to the trash.
+   *
+   * The copy kept must still be on disk (`exists`): the database can outlive files moved or
+   * deleted since the scan, and keeping a missing copy would leave none. A group with no
+   * copy left on disk is not touched, and is counted in `missing`.
    */
-  const cleanupExact = (save: (entries: Array<[number, Record<string, Decision>]>) => void): { groups: number; files: number; bytes: number } => {
+  const cleanupExact = (
+    save: (entries: Array<[number, Record<string, Decision>]>) => void,
+    exists: (path: string) => boolean,
+  ): { groups: number; files: number; bytes: number; missing: number } => {
     const entries: Array<[number, Record<string, Decision>]> = [];
     let files = 0;
     let bytes = 0;
+    let missing = 0;
     for (const g of current()) {
       if (g.strategy !== EXACT) continue;
       const visible = visibleMembers(g);
-      const keeper = visible.find((m) => m.priorDecision === 'keep')?.fileId ?? bestMemberId(g);
+      // Copies kept elsewhere first, then the order the page recommends.
+      const score = (m: (typeof visible)[number]) => (comparesByQuality(g) ? m.qualityScore : m.file.size);
+      const candidates = [...visible].sort((a, b) =>
+        Number(b.priorDecision === 'keep') - Number(a.priorDecision === 'keep') || score(b) - score(a));
+      const keeper = candidates.find((m) => exists(m.file.path))?.fileId;
+      if (keeper === undefined) {
+        missing++;
+        continue;
+      }
       const decisions: Record<string, Decision> = {};
       for (const m of visible) {
         const keep = m.fileId === keeper || m.priorDecision === 'keep';
@@ -121,7 +137,7 @@ export const createReviewQueue = (load: () => GroupWithMembers[]) => {
       save(entries);
       decideMany(entries);
     }
-    return { groups: entries.length, files, bytes };
+    return { groups: entries.length, files, bytes, missing };
   };
 
   /** Rebuild from the database on next use (after files are deleted). */

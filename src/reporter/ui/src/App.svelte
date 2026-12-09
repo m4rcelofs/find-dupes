@@ -130,7 +130,8 @@
       const r = await cleanupExact();
       decidedAny = true;
       status = `Marked ${r.files.toLocaleString('en-US')} copies (${formatBytes(r.bytes)}) for deletion in `
-        + `${r.groups.toLocaleString('en-US')} exact-match groups. Commit Deletes moves them to the trash.`;
+        + `${r.groups.toLocaleString('en-US')} exact-match groups. Commit Deletes moves them to the trash.`
+        + (r.missing ? ` Skipped ${r.missing.toLocaleString('en-US')} group(s) with no copy left on disk (moved or deleted since the scan).` : '');
       await refresh();
     } catch (e) {
       status = `Cleanup failed: ${e}`;

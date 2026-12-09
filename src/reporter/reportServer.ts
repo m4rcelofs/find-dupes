@@ -27,7 +27,8 @@ type ReportServerOptions = {
  *   an empty value selects none. This is what the review page uses.
  * - `POST /api/review/cleanup-exact` — in every undecided exact-match group, keep one copy
  *   and mark the rest for deletion. Never touches other match types. Returns
- *   `{ groups, files, bytes }`. Files are only marked; Commit moves them to the trash.
+ *   `{ groups, files, bytes, missing }`: groups with no copy left on disk are skipped and
+ *   counted in `missing`. Files are only marked; Commit moves them to the trash.
  * - `GET  /api/groups`         — undecided groups with members, ordered by quality score DESC.
  * - `GET  /api/groups/all`     — all groups including already-decided ones.
  * - `POST /api/groups/:id/action` — save `{ decisions: Record<string, Decision> }` for a group.
@@ -73,7 +74,7 @@ export const createReportServer = ({
   app.post('/api/review/cleanup-exact', (_req, res) => {
     res.json(queue.cleanupExact((entries) => store.transaction(() => {
       for (const [groupId, decisions] of entries) store.saveReportAction(groupId, decisions);
-    })));
+    }), existsSync));
   });
 
   app.get('/api/groups', (_req, res) => {
@@ -141,7 +142,13 @@ export const createReportServer = ({
       res.status(404).send('Not found');
       return;
     }
-    res.sendFile(filePath);
+    // A file moved or deleted since the scan is an ordinary 404, not a server error with a
+    // stack trace in the log.
+    res.sendFile(filePath, (err) => {
+      if (!err || res.headersSent) return;
+      const code = (err as NodeJS.ErrnoException).code;
+      res.status(code === 'ENOENT' || code === 'ENOTDIR' ? 404 : 500).send(code === 'ENOENT' ? 'File not found on disk' : 'Could not read file');
+    });
   });
 
   return app;

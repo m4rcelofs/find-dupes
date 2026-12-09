@@ -101,8 +101,8 @@ describe('review queue', () => {
       group(3, 'perceptualImage', [{ fileId: 6, size: 90 }, { fileId: 7, size: 50 }]),
     ]);
     const saved: Array<[number, Record<string, string>]> = [];
-    const result = q.cleanupExact((entries) => saved.push(...entries));
-    expect(result).toEqual({ groups: 1, files: 2, bytes: 1400 });
+    const result = q.cleanupExact((entries) => saved.push(...entries), () => true);
+    expect(result).toEqual({ groups: 1, files: 2, bytes: 1400, missing: 0 });
     expect(saved).toHaveLength(1);
     const [groupId, decisions] = saved[0];
     expect(groupId).toBe(1);
@@ -118,7 +118,7 @@ describe('review queue', () => {
       group(3, 'exactHash', [{ fileId: 7, size: 10, prior: 'delete' }, { fileId: 8, size: 10 }, { fileId: 9, size: 10 }]),
     ]);
     const saved = new Map<number, Record<string, string>>();
-    q.cleanupExact((entries) => entries.forEach(([id, d]) => saved.set(id, d)));
+    q.cleanupExact((entries) => entries.forEach(([id, d]) => saved.set(id, d)), () => true);
     expect(saved.get(1)).toEqual({ 1: 'delete', 2: 'keep', 3: 'delete' });
     expect(saved.get(2)).toEqual({ 4: 'keep', 5: 'keep', 6: 'delete' });
     // A copy already marked for deletion elsewhere is left alone; one of the rest is kept.
@@ -129,7 +129,23 @@ describe('review queue', () => {
   it('does nothing without exact matches', () => {
     const q = createReviewQueue(() => [group(1, 'videoSequence', [{ fileId: 1, size: 9 }, { fileId: 2, size: 1 }])]);
     let calls = 0;
-    expect(q.cleanupExact(() => { calls++; })).toEqual({ groups: 0, files: 0, bytes: 0 });
+    expect(q.cleanupExact(() => { calls++; }, () => true)).toEqual({ groups: 0, files: 0, bytes: 0, missing: 0 });
     expect(calls).toBe(0);
+  });
+
+  it('keeps a copy that is still on disk, and skips groups with none left', () => {
+    const q = createReviewQueue(() => [
+      // The usual pick (deepest path wins ties) is gone; file 2 is kept instead.
+      group(1, 'exactHash', [{ fileId: 1, size: 700, prior: 'keep' }, { fileId: 2, size: 700 }, { fileId: 3, size: 700 }]),
+      group(2, 'exactHash', [{ fileId: 4, size: 10 }, { fileId: 5, size: 10 }]),
+    ]);
+    const saved = new Map<number, Record<string, string>>();
+    const onDisk = new Set(['/f2', '/f3']);
+    const result = q.cleanupExact((entries) => entries.forEach(([id, d]) => saved.set(id, d)), (p) => onDisk.has(p));
+    expect(result).toEqual({ groups: 1, files: 1, bytes: 700, missing: 1 });
+    // The missing copy kept elsewhere stays kept; one copy on disk is kept too.
+    expect(saved.get(1)![1]).toBe('keep');
+    expect(Object.entries(saved.get(1)!).filter(([id, d]) => id !== '1' && d === 'keep')).toHaveLength(1);
+    expect(saved.has(2)).toBe(false);
   });
 });

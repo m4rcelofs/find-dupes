@@ -4,6 +4,7 @@ import { createCacheStore } from '../cache/cacheStore.js';
 import { createReportServer } from './reportServer.js';
 import { writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 let store: ReturnType<typeof createCacheStore>;
 let app: ReturnType<typeof createReportServer>;
@@ -64,19 +65,39 @@ describe('GET /api/review', () => {
 });
 
 describe('POST /api/review/cleanup-exact', () => {
+  const dir = join(tmpdir(), `find-dupes-cleanup-${process.pid}`);
+  const onDisk = (name: string, size: number) => {
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, name);
+    writeFileSync(path, 'x'.repeat(size));
+    return store.upsertFile({ path, size, mtime: 1, mimeType: 'video/mp4' });
+  };
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
   it('keeps one copy per exact group and marks the rest, leaving other matches alone', async () => {
-    seedGroup();
-    const c = store.upsertFile({ path: '/c.mp4', size: 5, mtime: 1, mimeType: 'video/mp4' });
-    const d = store.upsertFile({ path: '/d.mp4', size: 4, mtime: 1, mimeType: 'video/mp4' });
+    const a = onDisk('a.mp4', 10);
+    const b = onDisk('b.mp4', 10);
+    const exact = store.insertMatchGroup('exactHash', 'h', 100);
+    store.insertMatchGroupMember(exact, a, 2);
+    store.insertMatchGroupMember(exact, b, 1);
+    const c = onDisk('c.mp4', 5);
+    const d = onDisk('d.mp4', 4);
     const similar = store.insertMatchGroup('videoSequence', 'x', 99);
     store.insertMatchGroupMember(similar, c, 2);
     store.insertMatchGroupMember(similar, d, 1);
 
     const res = await request(app).post('/api/review/cleanup-exact');
-    expect(res.body).toEqual({ groups: 1, files: 1, bytes: 800 });
-    expect(store.getPendingDeletes()).toEqual(['/b.jpg']);
+    expect(res.body).toEqual({ groups: 1, files: 1, bytes: 10, missing: 0 });
+    expect(store.getPendingDeletes()).toEqual([join(dir, 'b.mp4')]);
     const left = await request(app).get('/api/review');
     expect(left.body.groups.map((g: { id: number }) => g.id)).toEqual([similar]);
+  });
+
+  it('skips groups with no copy left on disk', async () => {
+    seedGroup(); // /a.jpg and /b.jpg don't exist
+    const res = await request(app).post('/api/review/cleanup-exact');
+    expect(res.body).toEqual({ groups: 0, files: 0, bytes: 0, missing: 1 });
+    expect(store.getPendingDeletes()).toEqual([]);
   });
 });
 
@@ -204,5 +225,11 @@ describe('GET /api/media', () => {
     const res = await request(app).get(`/api/media?path=${encodeURIComponent(testFile)}`);
     expect(res.status).toBe(200);
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('returns 404 for a known file that is gone from disk', async () => {
+    store.upsertFile({ path: '/gone/away.mp4', size: 1, mtime: 1, mimeType: 'video/mp4' });
+    const res = await request(app).get(`/api/media?path=${encodeURIComponent('/gone/away.mp4')}`);
+    expect(res.status).toBe(404);
   });
 });

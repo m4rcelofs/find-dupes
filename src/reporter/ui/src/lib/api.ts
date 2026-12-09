@@ -56,7 +56,7 @@ export const saveAction = async (
 };
 
 /** Keep one copy in every undecided exact-match group and mark the rest for deletion. */
-export const cleanupExact = async (): Promise<{ groups: number; files: number; bytes: number }> => {
+export const cleanupExact = async (): Promise<{ groups: number; files: number; bytes: number; missing: number }> => {
   const res = await fetch('/api/review/cleanup-exact', { method: 'POST' });
   if (!res.ok) throw new Error('Failed to clean up exact matches');
   return res.json();
