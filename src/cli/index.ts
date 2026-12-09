@@ -17,7 +17,7 @@ import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
-import { formatBytes, formatRate, formatElapsed } from './format.js';
+import { formatBytes, formatRate, formatElapsed, formatBar } from './format.js';
 import { describeVolume } from '../scanner/volume.js';
 import { createStager, type Stager } from '../scanner/staging.js';
 
@@ -120,10 +120,44 @@ program
     // redrawn every second, so a long file or a matching stage visibly isn't stuck.
     // The line is rebuilt on every redraw, so its rates stay current between events.
     let lastLine: (() => string) | undefined;
+    const fit = (s: string) => (s.length > cols ? s.slice(0, cols) : s);
+
+    // While files are analysed, a terminal also shows a progress bar on the line below:
+    // bytes analysed of the bytes this run has to analyse (cached files left out).
+    let plan: { bytes: number; at: number } | undefined;
+    let doneBytes = 0;
+    let barShown = false;
+    const barLine = (): string => {
+      if (!plan) return '';
+      const pct = plan.bytes > 0 ? Math.floor((doneBytes / plan.bytes) * 100) : 100;
+      const elapsed = Date.now() - plan.at;
+      // Remaining time at the average speed so far; unknown until a file has finished.
+      const eta = doneBytes > 0 && doneBytes < plan.bytes
+        ? ` · ${formatElapsed(((plan.bytes - doneBytes) / doneBytes) * elapsed)} left`
+        : '';
+      return `        ${formatBar(doneBytes, plan.bytes, 30)} ${String(pct).padStart(3)}% · ${formatBytes(doneBytes)} of ${formatBytes(plan.bytes)}${eta}`;
+    };
+    /** Clears the status line, and the bar line under it when one is shown. */
+    const clearLines = () => {
+      if (!isTTY) return;
+      process.stdout.write(barShown ? '\x1b[2K\n\x1b[2K\x1b[1A\r' : '\x1b[2K\r');
+      barShown = false;
+    };
     const render = () => {
       const line = `${formatElapsed(Date.now() - startedAt).padStart(7)} ${lastLine?.() ?? ''}`;
-      const out = line.length > cols ? line.slice(0, cols) : line;
-      process.stdout.write(isTTY ? `\x1b[2K\r${out}` : `${line}\n`);
+      if (!isTTY) {
+        process.stdout.write(`${line}\n`);
+        return;
+      }
+      const bar = barLine();
+      if (bar) {
+        // Status line, bar below it, then back up so the next redraw starts at the status line.
+        process.stdout.write(`\x1b[2K\r${fit(line)}\n\x1b[2K${fit(bar)}\x1b[1A\r`);
+        barShown = true;
+      } else {
+        clearLines();
+        process.stdout.write(fit(line));
+      }
     };
     const writeLine = (line: string | (() => string)) => {
       lastLine = typeof line === 'string' ? () => line : line;
@@ -143,13 +177,17 @@ program
     const onProgress = (event: ScanProgressEvent) => {
       if (event.type === 'file') {
         const { current, total, path, scannedBytes } = event;
+        doneBytes = scannedBytes;
         writeLine(() => {
           // Average over the run so far; it settles once a few files have finished.
           const scan = formatRate(scannedBytes, Date.now() - startedAt);
           if (!stager) return `${scan.padStart(10)} [${current}/${total}] ${path}`;
           return `${(copyRate() || '–').padStart(10)} (copy) · ${(scan || '–').padStart(10)} (scan) [${current}/${total}] ${path}`;
         });
+      } else if (event.type === 'planned') {
+        if (event.files > 0) plan = { bytes: event.bytes, at: Date.now() };
       } else if (event.type === 'grouping') {
+        plan = undefined; // every file is done: the bar goes
         writeLine('Grouping…');
       } else if (event.type === 'matching') {
         const what = `Matching ${event.kind} sequences`;
@@ -169,15 +207,17 @@ program
         };
         const total = event.sources.reduce((sum, s) => sum + s.files, 0);
         const from = event.sources.map((s) => `${name(s.root)} (${s.files.toLocaleString('en-US')})`).join(', ');
-        if (isTTY) process.stdout.write('\x1b[2K\r');
+        clearLines();
         console.log(`Reused cached results for ${total.toLocaleString('en-US')} file(s) from earlier scans of: ${from}`);
       } else if (event.type === 'error') {
         if (opts.verbose) {
-          process.stderr.write(`\nError [${event.strategy}] ${event.path}: ${event.message}\n`);
+          clearLines();
+          process.stderr.write(`Error [${event.strategy}] ${event.path}: ${event.message}\n`);
+          if (lastLine) render();
         }
       } else {
         clearInterval(ticker);
-        if (isTTY) process.stdout.write('\x1b[2K\r');
+        clearLines();
         const dupeWord = event.fileCount === 1 ? 'file' : 'files';
         const scanned = event.totalFiles - event.skipped;
         const cacheNote = event.skipped > 0 ? ` (${event.skipped} from cache)` : '';

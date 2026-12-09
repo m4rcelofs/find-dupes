@@ -184,6 +184,9 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
     return { existing, toRun: applicable, changed: true };
   });
 
+  const toAnalyse = plans.map((p, i) => (p.toRun.length > 0 ? liveFiles[i].size : -1)).filter((size) => size >= 0);
+  onProgress({ type: 'planned', files: toAnalyse.length, bytes: toAnalyse.reduce((sum, size) => sum + size, 0) });
+
   // With a stager, a copier walks the files in scan order and copies those about to have a
   // strategy read all of them, staying up to `lookahead` files ahead of the workers. The
   // network then keeps copying while the CPU analyses, instead of each worker copying its

@@ -27,3 +27,14 @@ export const formatElapsed = (ms: number): string => {
   if (s < 3600) return `${Math.floor(s / 60)}m ${pad(s % 60)}s`;
   return `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m`;
 };
+
+const PARTIAL = ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
+
+/** A `width`-character progress bar for `done` of `total`, with eighth-block precision. */
+export const formatBar = (done: number, total: number, width: number): string => {
+  const fraction = total > 0 ? Math.min(1, Math.max(0, done / total)) : 1;
+  const eighths = Math.round(fraction * width * 8);
+  const full = Math.floor(eighths / 8);
+  const partial = PARTIAL[eighths % 8];
+  return ('█'.repeat(full) + partial).padEnd(width, '░');
+};

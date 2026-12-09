@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatBytes, formatRate, formatElapsed } from './format.js';
+import { formatBytes, formatRate, formatElapsed, formatBar } from './format.js';
 
 describe('formatBytes', () => {
   it('formats decimal units', () => {
@@ -33,5 +33,19 @@ describe('formatElapsed', () => {
     expect(formatElapsed(4_200)).toBe('4s');
     expect(formatElapsed(125_000)).toBe('2m 05s');
     expect(formatElapsed(3 * 3600_000 + 7 * 60_000 + 30_000)).toBe('3h 07m');
+  });
+});
+
+describe('formatBar', () => {
+  it('fills in proportion, with eighth-block precision', () => {
+    expect(formatBar(0, 100, 10)).toBe('░░░░░░░░░░');
+    expect(formatBar(50, 100, 10)).toBe('█████░░░░░');
+    expect(formatBar(100, 100, 10)).toBe('██████████');
+    expect(formatBar(55, 100, 10)).toBe('█████▌░░░░');
+  });
+
+  it('copes with nothing to do and with overshoot', () => {
+    expect(formatBar(0, 0, 4)).toBe('████');
+    expect(formatBar(150, 100, 4)).toBe('████');
   });
 });
