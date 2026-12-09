@@ -109,12 +109,14 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   const sources: Array<{ root: string; files: number }> = [];
   for (const dbPath of [...foundDbs, ...ancestors]) {
     if (resolve(dbPath) === own) continue;
+    onProgress({ type: 'preparing', step: 'import', path: dbPath });
     const files = store.importFrom(dbPath, dirname(dbPath), live);
     if (files > 0) sources.push({ root: dirname(dbPath), files });
   }
   if (sources.length > 0) onProgress({ type: 'cacheImport', sources });
 
   // Step 2: Mark deleted files (files in DB that are no longer on disk)
+  onProgress({ type: 'preparing', step: 'deleted' });
   store.markDeletedExcept(new Set(liveFiles.map((f) => f.path)));
 
   // Step 3: Cache check and fingerprint each file, `jobs` files at a time.
@@ -169,15 +171,15 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   };
 
   // Cache check for every file up front, so the copier knows which files will be read.
+  // One batch read of the whole cache rather than queries per file and strategy.
+  onProgress({ type: 'preparing', step: 'cache' });
+  const cache = store.getCacheIndex();
   const plans = liveFiles.map((walkedFile) => {
-    const existing = store.getFileByPath(walkedFile.path);
+    const existing = cache.get(walkedFile.path);
     const applicable = strategies.filter((s) => strategyApplies(s, walkedFile.mimeType));
     if (!force && existing && existing.size === walkedFile.size && existing.mtime === walkedFile.mtime) {
       // File unchanged — only run strategies with no cached result, or one from an older version.
-      const missing = applicable.filter((s) => {
-        const cached = store.getStrategyResult(existing.id, s.name);
-        return !cached || cached.version !== (s.version ?? 1);
-      });
+      const missing = applicable.filter((s) => existing.versions.get(s.name) !== (s.version ?? 1));
       return { existing, toRun: missing, changed: false };
     }
     // New or modified file: its stale results are dropped and everything runs.

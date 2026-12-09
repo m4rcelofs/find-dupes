@@ -186,6 +186,8 @@ export type ReportAction = {
 export type ScanProgressEvent =
   /** The folder has been listed: supported files found and their total size. */
   | { type: 'walked'; files: number; bytes: number }
+  /** Work before analysis starts: reusing other scans' caches, noting removed files, checking the cache. */
+  | { type: 'preparing'; step: 'import' | 'deleted' | 'cache'; path?: string }
   /** Cache checked: files this run will analyse (cached ones left out) and their total size. */
   | { type: 'planned'; files: number; bytes: number }
   /** Results reused from earlier scans of subfolders or parent folders, per database root. */

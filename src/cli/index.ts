@@ -216,7 +216,12 @@ program
         else if (event.stage === 'compared') writeLine(`Compared quality: ${event.done} measured, ${event.candidates} cached, ${event.relations} skipped (budget)`);
         else writeLine(`${what}: ${event.relations} relation(s) found`);
       } else if (event.type === 'walked') {
+        clearLines();
         printVolume(event.bytes);
+      } else if (event.type === 'preparing') {
+        if (event.step === 'import') writeLine(`Reading earlier scan: ${event.path}`);
+        else if (event.step === 'deleted') writeLine('Noting removed files…');
+        else writeLine('Checking the cache…');
       } else if (event.type === 'cacheImport') {
         // Subfolders by their path from the scan root; parent folders in full.
         const name = (root: string) => {
@@ -298,6 +303,7 @@ program
       if (stageNote) console.log(stageNote);
     };
 
+    writeLine('Listing files…');
     try {
       const quality = strategies.some((s) => s.name === 'videoQuality');
       await runScan({

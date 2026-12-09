@@ -181,6 +181,28 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
   const getAllFiles = (): FileInfo[] =>
     (db.prepare('SELECT * FROM files').all() as Record<string, unknown>[]).map(rowToFileInfo);
 
+  /**
+   * Every file record with the version of each cached strategy result, keyed by absolute
+   * path. Two queries for the whole library: the scan's cache check would otherwise run one
+   * per file and strategy, and on a database stored on a network share each of those waits
+   * on the network for its lock.
+   */
+  const getCacheIndex = (): Map<string, { id: number; size: number; mtime: number; versions: Map<string, number> }> => {
+    const index = new Map<string, { id: number; size: number; mtime: number; versions: Map<string, number> }>();
+    const byId = new Map<number, Map<string, number>>();
+    db.transaction(() => {
+      for (const r of db.prepare('SELECT id, path, size, mtime FROM files').iterate() as IterableIterator<{ id: number; path: string; size: number; mtime: number }>) {
+        const versions = new Map<string, number>();
+        byId.set(r.id, versions);
+        index.set(toAbs(r.path), { id: r.id, size: r.size, mtime: r.mtime, versions });
+      }
+      for (const r of db.prepare('SELECT file_id, strategy, version FROM strategy_results').iterate() as IterableIterator<{ file_id: number; strategy: string; version: number }>) {
+        byId.get(r.file_id)?.set(r.strategy, r.version);
+      }
+    })();
+    return index;
+  };
+
   /** Deletes all strategy_results for a file. Called when size/mtime changed — cached fingerprints are stale. */
   const invalidateFile = (fileId: number): void => {
     db.prepare('DELETE FROM strategy_results WHERE file_id = ?').run(fileId);
@@ -500,6 +522,9 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
       // Other database's file id → this database's, for files both know in their current state.
       const idMap = new Map<number, number>();
       let imported = 0;
+      // One read transaction on the other database: on a network share each statement
+      // outside one would take, and wait for, its own lock.
+      other.prepare('BEGIN').run();
       const run = db.transaction(() => {
         for (const row of other.prepare('SELECT id, path, size, mtime, mime_type FROM files WHERE deleted = 0').iterate() as IterableIterator<{ id: number; path: string; size: number; mtime: number; mime_type: string }>) {
           const abs = join(otherRoot, row.path);
@@ -538,6 +563,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
       run();
       return imported;
     } finally {
+      if (other.inTransaction) other.prepare('COMMIT').run();
       other.close();
     }
   };
@@ -549,7 +575,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
     upsertSequence, getSequence, iterateSequences, getPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
-    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, close,
+    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, close,
     dbPath,
   };
 };

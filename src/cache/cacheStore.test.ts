@@ -413,3 +413,16 @@ describe('importFrom', () => {
     expect(store.importFrom('/nonexistent/x.db', '/nonexistent', new Map())).toBe(0);
   });
 });
+
+describe('getCacheIndex', () => {
+  it('returns every file with its cached strategy versions, by path', () => {
+    const a = store.upsertFile({ path: '/r/a.mkv', size: 1, mtime: 2, mimeType: 'video/x-matroska' });
+    store.upsertFile({ path: '/r/b.mkv', size: 3, mtime: 4, mimeType: 'video/x-matroska' });
+    store.upsertStrategyResult(a, 'exactHash', 'h', {}, 1);
+    store.upsertStrategyResult(a, 'metadata', 'm', {}, 2);
+    const index = store.getCacheIndex();
+    expect(index.get('/r/a.mkv')).toEqual({ id: a, size: 1, mtime: 2, versions: new Map([['exactHash', 1], ['metadata', 2]]) });
+    expect(index.get('/r/b.mkv')?.versions.size).toBe(0);
+    expect(index.get('/r/c.mkv')).toBeUndefined();
+  });
+});
