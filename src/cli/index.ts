@@ -109,12 +109,22 @@ program
     const isTTY = process.stdout.isTTY ?? false;
 
     const cols = (isTTY && process.stdout.columns) ? process.stdout.columns - 1 : Infinity;
-    const writeLine = (line: string) => {
+    const startedAt = Date.now();
+    // Every progress line starts with the time since the scan began. On a terminal it is
+    // redrawn every second, so a long file or a matching stage visibly isn't stuck.
+    let lastLine = '';
+    const render = () => {
+      const line = `${formatElapsed(Date.now() - startedAt).padStart(7)} ${lastLine}`;
       const out = line.length > cols ? line.slice(0, cols) : line;
       process.stdout.write(isTTY ? `\x1b[2K\r${out}` : `${line}\n`);
     };
+    const writeLine = (line: string) => {
+      lastLine = line;
+      render();
+    };
+    const ticker = isTTY ? setInterval(() => { if (lastLine) render(); }, 1000) : undefined;
+    ticker?.unref();
 
-    const startedAt = Date.now();
     const onProgress = (event: ScanProgressEvent) => {
       if (event.type === 'file') {
         // Average over the run so far; it settles once a few files have finished.
@@ -135,6 +145,7 @@ program
           process.stderr.write(`\nError [${event.strategy}] ${event.path}: ${event.message}\n`);
         }
       } else {
+        clearInterval(ticker);
         if (isTTY) process.stdout.write('\x1b[2K\r');
         const dupeWord = event.fileCount === 1 ? 'file' : 'files';
         const scanned = event.totalFiles - event.skipped;
@@ -169,6 +180,7 @@ program
         compare: quality && opts.compareBudget > 0 ? { vmaf: opts.vmaf, budgetMinutes: opts.compareBudget } : undefined,
       });
     } finally {
+      clearInterval(ticker);
       store.close();
     }
   });
