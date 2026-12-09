@@ -173,7 +173,9 @@ program
     const showCursor = () => { if (isTTY) process.stdout.write('\x1b[?25h'); };
     if (isTTY) {
       process.stdout.write('\x1b[?25l');
-      process.once('exit', showCursor);
+      // Also clear the status block: after Ctrl-C the prompt would be drawn over its first
+      // line and leave the rest (the progress bar) showing below it.
+      process.once('exit', () => { clearLines(); showCursor(); });
     }
     // Ctrl-C: Node's default exits without running 'exit' handlers, so handle it, running
     // every cleanup (--stage registers one) before exiting.
