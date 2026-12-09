@@ -63,6 +63,23 @@ describe('GET /api/review', () => {
   });
 });
 
+describe('POST /api/review/cleanup-exact', () => {
+  it('keeps one copy per exact group and marks the rest, leaving other matches alone', async () => {
+    seedGroup();
+    const c = store.upsertFile({ path: '/c.mp4', size: 5, mtime: 1, mimeType: 'video/mp4' });
+    const d = store.upsertFile({ path: '/d.mp4', size: 4, mtime: 1, mimeType: 'video/mp4' });
+    const similar = store.insertMatchGroup('videoSequence', 'x', 99);
+    store.insertMatchGroupMember(similar, c, 2);
+    store.insertMatchGroupMember(similar, d, 1);
+
+    const res = await request(app).post('/api/review/cleanup-exact');
+    expect(res.body).toEqual({ groups: 1, files: 1, bytes: 800 });
+    expect(store.getPendingDeletes()).toEqual(['/b.jpg']);
+    const left = await request(app).get('/api/review');
+    expect(left.body.groups.map((g: { id: number }) => g.id)).toEqual([similar]);
+  });
+});
+
 describe('POST /api/groups/:id/action', () => {
   it('saves decisions and returns 200', async () => {
     const { groupId, id1, id2 } = seedGroup();

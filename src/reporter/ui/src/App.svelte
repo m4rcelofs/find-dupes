@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fetchReview, preloadGroup, commitDeletes, fetchPendingCount, type CommitResult, type ReviewPage } from './lib/api.js';
+  import { fetchReview, preloadGroup, cleanupExact, commitDeletes, fetchPendingCount, type CommitResult, type ReviewPage } from './lib/api.js';
   import { formatCommitProgress } from './lib/progress.js';
   import { availableStrategies, reconcileSelection } from './lib/filters.js';
   import { formatBytes } from '../../../cli/format.js';
@@ -110,6 +110,36 @@
     return () => clearInterval(timer);
   };
 
+  // Bulk cleanup is offered for exact matches alone: their copies are byte-for-byte the same,
+  // so which one stays doesn't matter. Similar-looking matches always need a look.
+  const exactOption = $derived(strategies.find((s) => s.strategy === 'exactHash'));
+  const showCleanup = $derived(selectedStrategies.length === 1 && selectedStrategies[0] === 'exactHash' && exactOption !== undefined);
+  let cleaning = $state(false);
+
+  const onCleanup = async () => {
+    if (cleaning || !exactOption) return;
+    const ok = confirm(
+      `Keep one copy in each of the ${exactOption.count.toLocaleString('en-US')} exact-match groups and mark `
+      + `the other copies for deletion (${formatBytes(exactOption.bytes)})?\n\n`
+      + 'Only byte-for-byte identical files are affected. Copies you kept elsewhere stay. '
+      + 'Nothing is deleted until you click Commit Deletes.',
+    );
+    if (!ok) return;
+    cleaning = true;
+    try {
+      const r = await cleanupExact();
+      decidedAny = true;
+      status = `Marked ${r.files.toLocaleString('en-US')} copies (${formatBytes(r.bytes)}) for deletion in `
+        + `${r.groups.toLocaleString('en-US')} exact-match groups. Commit Deletes moves them to the trash.`;
+      await refresh();
+    } catch (e) {
+      status = `Cleanup failed: ${e}`;
+    } finally {
+      cleaning = false;
+    }
+    await refreshPendingCount();
+  };
+
   const onCommit = async () => {
     if (committing) return; // the disabled attribute alone races a double click
     commitTotal = pendingCount;
@@ -162,6 +192,16 @@
   <header>
     <h1>find-dupes</h1>
     <span>{remaining} group(s) remaining</span>
+    {#if showCleanup}
+      <button
+        class="cleanup"
+        onclick={onCleanup}
+        disabled={cleaning || committing}
+        title="Keeps one copy of each exact match and marks the other copies for deletion. Exact matches only."
+      >
+        {cleaning ? 'Cleaning up…' : 'Cleanup'}
+      </button>
+    {/if}
     <button
       onclick={onCommit}
       disabled={committing || pendingCount === 0}
@@ -217,6 +257,8 @@
   h1 { font-size: 1.5rem; }
   button { margin-left: auto; padding: 0.5rem 1rem; background: #e53; color: white; border: none; border-radius: 4px; cursor: pointer; }
   button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .cleanup { background: transparent; border: 1px solid #e53; color: #e53; }
+  .cleanup + button { margin-left: 0; }
   .status { padding: 0.75rem; background: #1a1a1a; border-radius: 4px; margin-bottom: 1rem; }
   .empty { text-align: center; opacity: 0.5; margin-top: 4rem; }
   .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }

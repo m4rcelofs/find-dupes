@@ -93,4 +93,43 @@ describe('review queue', () => {
     q.next(null);
     expect(loads).toBe(3);
   });
+
+  it('cleans up exact matches only, keeping one copy per group', () => {
+    const q = createReviewQueue(() => [
+      group(1, 'exactHash', [{ fileId: 1, size: 700 }, { fileId: 2, size: 700 }, { fileId: 3, size: 700 }]),
+      group(2, 'videoSequence', [{ fileId: 4, size: 900 }, { fileId: 5, size: 100 }]),
+      group(3, 'perceptualImage', [{ fileId: 6, size: 90 }, { fileId: 7, size: 50 }]),
+    ]);
+    const saved: Array<[number, Record<string, string>]> = [];
+    const result = q.cleanupExact((entries) => saved.push(...entries));
+    expect(result).toEqual({ groups: 1, files: 2, bytes: 1400 });
+    expect(saved).toHaveLength(1);
+    const [groupId, decisions] = saved[0];
+    expect(groupId).toBe(1);
+    expect(Object.values(decisions).filter((d) => d === 'keep')).toHaveLength(1);
+    expect(Object.values(decisions).filter((d) => d === 'delete')).toHaveLength(2);
+    expect(ids(q.next(null, 5).groups)).toEqual([2, 3]);
+  });
+
+  it('never deletes a copy kept elsewhere, and keeps that one', () => {
+    const q = createReviewQueue(() => [
+      group(1, 'exactHash', [{ fileId: 1, size: 700 }, { fileId: 2, size: 700, prior: 'keep' }, { fileId: 3, size: 700 }]),
+      group(2, 'exactHash', [{ fileId: 4, size: 10, prior: 'keep' }, { fileId: 5, size: 10, prior: 'keep' }, { fileId: 6, size: 10 }]),
+      group(3, 'exactHash', [{ fileId: 7, size: 10, prior: 'delete' }, { fileId: 8, size: 10 }, { fileId: 9, size: 10 }]),
+    ]);
+    const saved = new Map<number, Record<string, string>>();
+    q.cleanupExact((entries) => entries.forEach(([id, d]) => saved.set(id, d)));
+    expect(saved.get(1)).toEqual({ 1: 'delete', 2: 'keep', 3: 'delete' });
+    expect(saved.get(2)).toEqual({ 4: 'keep', 5: 'keep', 6: 'delete' });
+    // A copy already marked for deletion elsewhere is left alone; one of the rest is kept.
+    expect(Object.keys(saved.get(3)!)).toEqual(['8', '9']);
+    expect(Object.values(saved.get(3)!).sort()).toEqual(['delete', 'keep']);
+  });
+
+  it('does nothing without exact matches', () => {
+    const q = createReviewQueue(() => [group(1, 'videoSequence', [{ fileId: 1, size: 9 }, { fileId: 2, size: 1 }])]);
+    let calls = 0;
+    expect(q.cleanupExact(() => { calls++; })).toEqual({ groups: 0, files: 0, bytes: 0 });
+    expect(calls).toBe(0);
+  });
 });

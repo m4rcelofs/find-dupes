@@ -55,6 +55,13 @@ export const saveAction = async (
   if (!res.ok) throw new Error('Failed to save action');
 };
 
+/** Keep one copy in every undecided exact-match group and mark the rest for deletion. */
+export const cleanupExact = async (): Promise<{ groups: number; files: number; bytes: number }> => {
+  const res = await fetch('/api/review/cleanup-exact', { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to clean up exact matches');
+  return res.json();
+};
+
 export const fetchPendingCount = async (): Promise<number> => {
   const res = await fetch('/api/pending-count');
   if (!res.ok) throw new Error('Failed to fetch pending count');

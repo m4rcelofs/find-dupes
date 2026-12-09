@@ -10,7 +10,10 @@
  * same rule `getGroupsWithMembers` uses, so the queue matches what a reload would give.
  */
 import type { Decision, GroupWithMembers } from '../types.js';
-import { reclaimableBytes, sortByGain, visibleMembers } from '../review/order.js';
+import { bestMemberId, reclaimableBytes, sortByGain, visibleMembers } from '../review/order.js';
+
+/** The only strategy cleaned up in bulk: its files are byte-for-byte identical. */
+const EXACT = 'exactHash';
 
 /**
  * Groups left for one strategy, and the bytes freed by keeping only each group's
@@ -58,17 +61,22 @@ export const createReviewQueue = (load: () => GroupWithMembers[]) => {
     };
   };
 
-  /** Apply a decision already saved to the database. */
-  const decide = (groupId: number, decisions: Record<string, Decision>): void => {
+  /** Apply decisions already saved to the database, in one pass over the queue. */
+  const decideMany = (entries: ReadonlyArray<[number, Record<string, Decision>]>): void => {
     const list = current();
-    if (!list.some((g) => g.id === groupId)) {
-      // Deciding a group again (or one the queue never held): the rule above can't
+    const ids = new Set(list.map((g) => g.id));
+    if (entries.some(([id]) => !ids.has(id))) {
+      // Deciding a group again (or one the queue never held): the rule below can't
       // undo an earlier decision, so rebuild from the database on next use.
       groups = null;
       return;
     }
     const byFile = new Map<number, 'keep' | 'delete'>();
-    for (const [id, d] of Object.entries(decisions)) if (d === 'keep' || d === 'delete') byFile.set(Number(id), d);
+    for (const [, decisions] of entries) {
+      for (const [id, d] of Object.entries(decisions)) {
+        if (d === 'keep' || (d === 'delete' && !byFile.has(Number(id)))) byFile.set(Number(id), d);
+      }
+    }
     for (const g of list) {
       for (const m of g.members) {
         const d = byFile.get(m.fileId);
@@ -76,11 +84,48 @@ export const createReviewQueue = (load: () => GroupWithMembers[]) => {
         if (d && (d === 'keep' || !m.priorDecision)) m.priorDecision = d;
       }
     }
-    groups = list.filter((g) => g.id !== groupId && reviewable(g));
+    const decided = new Set(entries.map(([id]) => id));
+    groups = list.filter((g) => !decided.has(g.id) && reviewable(g));
+  };
+
+  /** Apply a decision already saved to the database. */
+  const decide = (groupId: number, decisions: Record<string, Decision>): void => decideMany([[groupId, decisions]]);
+
+  /**
+   * Keep one copy in every remaining exact-match group and mark the other copies for
+   * deletion. Only `exactHash` groups, whose files are byte-for-byte identical, are touched;
+   * a similar-looking match is never decided in bulk. A copy kept in another group is
+   * always kept (and is the one chosen to keep, when there is one), since any delete
+   * decision would otherwise send it to the trash.
+   */
+  const cleanupExact = (save: (entries: Array<[number, Record<string, Decision>]>) => void): { groups: number; files: number; bytes: number } => {
+    const entries: Array<[number, Record<string, Decision>]> = [];
+    let files = 0;
+    let bytes = 0;
+    for (const g of current()) {
+      if (g.strategy !== EXACT) continue;
+      const visible = visibleMembers(g);
+      const keeper = visible.find((m) => m.priorDecision === 'keep')?.fileId ?? bestMemberId(g);
+      const decisions: Record<string, Decision> = {};
+      for (const m of visible) {
+        const keep = m.fileId === keeper || m.priorDecision === 'keep';
+        decisions[String(m.fileId)] = keep ? 'keep' : 'delete';
+        if (!keep) {
+          files++;
+          bytes += m.file.size;
+        }
+      }
+      entries.push([g.id, decisions]);
+    }
+    if (entries.length) {
+      save(entries);
+      decideMany(entries);
+    }
+    return { groups: entries.length, files, bytes };
   };
 
   /** Rebuild from the database on next use (after files are deleted). */
   const reset = (): void => { groups = null; };
 
-  return { next, decide, reset };
+  return { next, decide, cleanupExact, reset };
 };

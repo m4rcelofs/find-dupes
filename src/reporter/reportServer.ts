@@ -25,6 +25,9 @@ type ReportServerOptions = {
  * - `GET  /api/review?strategies=a,b&count=2` — the next groups to review, most space freed
  *   first, with groups left in total and per strategy. Omit `strategies` for all of them;
  *   an empty value selects none. This is what the review page uses.
+ * - `POST /api/review/cleanup-exact` — in every undecided exact-match group, keep one copy
+ *   and mark the rest for deletion. Never touches other match types. Returns
+ *   `{ groups, files, bytes }`. Files are only marked; Commit moves them to the trash.
  * - `GET  /api/groups`         — undecided groups with members, ordered by quality score DESC.
  * - `GET  /api/groups/all`     — all groups including already-decided ones.
  * - `POST /api/groups/:id/action` — save `{ decisions: Record<string, Decision> }` for a group.
@@ -65,6 +68,12 @@ export const createReportServer = ({
     const strategies = raw === undefined ? null : String(raw).split(',').filter(Boolean);
     const count = Math.min(10, Math.max(1, parseInt(String(req.query.count ?? '2'), 10) || 2));
     res.json(queue.next(strategies, count));
+  });
+
+  app.post('/api/review/cleanup-exact', (_req, res) => {
+    res.json(queue.cleanupExact((entries) => store.transaction(() => {
+      for (const [groupId, decisions] of entries) store.saveReportAction(groupId, decisions);
+    })));
   });
 
   app.get('/api/groups', (_req, res) => {
