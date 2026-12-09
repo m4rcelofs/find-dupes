@@ -132,8 +132,10 @@ export const hashFrame = (src: Uint8Array, srcW: number, srcH: number, rect: Rec
 /**
  * True for frames that carry too little picture to identify anything: black, white or flat.
  * Their hashes are noise around the median and would match every other flat frame.
+ * The cut-off is low on purpose: black with compression noise sits under 3, while dim,
+ * low-contrast shots (night, fog, soft gradients) at 4–6 still hash stably.
  */
-export const isLowInformation = (h: Pick<FrameHash, 'mean' | 'stddev'>): boolean => h.stddev < 6;
+export const isLowInformation = (h: Pick<FrameHash, 'mean' | 'stddev'>): boolean => h.stddev < 3;
 
 export const popcount32 = (x: number): number => {
   x -= (x >>> 1) & 0x55555555;

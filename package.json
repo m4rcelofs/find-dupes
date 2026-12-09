@@ -13,7 +13,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
-    "generate:fixtures": "node scripts/generateFixtures.mjs"
+    "generate:fixtures": "node scripts/generateFixtures.mjs",
+    "test:e2e": "FIND_DUPES_E2E=1 vitest run src/e2e",
+    "generate:video-corpus": "npm run build:scanner && node scripts/generateVideoCorpus.mjs"
   },
   "dependencies": {
     "@ffprobe-installer/ffprobe": "^2.1.2",

@@ -84,7 +84,7 @@ program
   .option('--semantic-distance <n>', 'Semantic sequences: SimHash distance counted as the same scene (0-64)', intIn(0, 64), 10)
   .option('--audio-error-rate <x>', 'Audio sequences: bit error rate counted as the same audio (0-1)', floatIn(0, 1), 0.35)
   .option('--common-min-files <n>', 'Files sharing one stretch (intro, credits) before it is ignored as boilerplate', intIn(2, 10_000), 3)
-  .option('--overlap-min <seconds>', 'Shortest partial overlap reported between two files', intIn(1, 100_000), 60)
+  .option('--overlap-min <seconds>', 'Shortest partial overlap reported between two files', intIn(1, 100_000), 30)
   .option('--compare-budget <minutes>', 'Time spent measuring SSIM/VMAF between aligned copies (quality strategy)', intIn(0, 100_000), 60)
   .option('--no-vmaf', 'Measure SSIM only (faster) when comparing copies')
   .option('--jobs <n>', 'Files analyzed in parallel', intIn(1, 256), Math.max(2, Math.floor(cpus().length / 2)))

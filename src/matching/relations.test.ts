@@ -40,6 +40,19 @@ describe('buildRelations', () => {
     expect(rels.map((r) => [r.kind, r.fileA, r.fileB])).toEqual([['duplicate', 1, 9]]);
   });
 
+  it('counts copies of one film as a single partner of a compilation', () => {
+    // File 1 (a 40 s compilation) holds 20 s of a film that exists in four copies (10–13),
+    // plus a trimmed version (14). Five files, one film: not boilerplate.
+    const pairs: AlignedPair[] = [];
+    const film = [10, 11, 12, 13, 14];
+    for (const x of film) for (const y of film) if (x < y) pairs.push(pair(x, y, 150_000, 150_000, [seg(0, 150_000)]));
+    for (const f of film) pairs.push(pair(f, 1, 150_000, 40_000, [seg(30_000, 50_000, 30_000)], 30_000));
+    const rels = buildRelations(pairs);
+    const withCompilation = rels.filter((r) => r.fileA === 1 || r.fileB === 1);
+    expect(withCompilation).toHaveLength(5);
+    expect(withCompilation.every((r) => r.kind === 'overlap' && r.sharedMs === 20_000)).toBe(true);
+  });
+
   it('keeps a shared stretch when too few files share it', () => {
     const rels = buildRelations([
       pair(1, 2, 22 * MIN, 22 * MIN, [seg(0, 1.5 * MIN)]),
@@ -107,5 +120,18 @@ describe('merging partial relations across duplicate copies', () => {
     const clip9 = parts.find((g) => g.fileIds.includes(9))!;
     expect(clip9.fileIds).toEqual([2, 9]);
     expect(clip9.details.alsoIn?.sort()).toEqual([1, 3]);
+  });
+
+  it('prefers a containment over an overlap found in another copy', () => {
+    const groups = groupRelations([
+      rel('duplicate', 1, 2),
+      rel('overlap', 2, 9, 25_000),
+      rel('contains', 1, 9, 20_000),
+    ], 'videoSequence', 'sharedVideoParts');
+    const parts = groups.filter((g) => g.strategy === 'sharedVideoParts');
+    expect(parts).toHaveLength(1);
+    expect(parts[0].details.relation?.kind).toBe('contains');
+    expect(parts[0].fileIds).toEqual([1, 9]);
+    expect(parts[0].details.alsoIn).toEqual([2]);
   });
 });

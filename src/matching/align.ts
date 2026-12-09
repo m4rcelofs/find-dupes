@@ -26,8 +26,13 @@ export type AlignConfig = {
   /** Offsets tried around each candidate offset: ±refineMs in refineStepMs steps. */
   refineMs: number;
   refineStepMs: number;
-  /** Matched samples further apart than this start a new segment. */
+  /**
+   * Matched samples further apart than this start a new segment. Raised per pair to
+   * `gapSpacingFactor` × the sparser file's mean sample spacing, since keyframe-sampled
+   * files can have only one sample every 10 s or so.
+   */
   maxGapMs: number;
+  gapSpacingFactor: number;
   /** Comparable samples in a row that may fail to match inside a segment. */
   maxMissRun: number;
   /** Matched samples a segment needs to count. */
@@ -41,14 +46,14 @@ export type AlignConfig = {
 };
 
 export const VIDEO_ALIGN: AlignConfig = {
-  maxDistance: 14, windowMs: 1500, refineMs: 2000, refineStepMs: 250, maxGapMs: 12_000,
+  maxDistance: 14, windowMs: 1500, refineMs: 2000, refineStepMs: 250, maxGapMs: 12_000, gapSpacingFactor: 4,
   maxMissRun: 2, minSegmentSamples: 2, maxTailMs: 10_000, maxBitErrorRate: 0, berWindow: 0,
 };
 
 export const SEMANTIC_ALIGN: AlignConfig = { ...VIDEO_ALIGN, maxDistance: 10, windowMs: 3000, maxGapMs: 20_000 };
 
 export const AUDIO_ALIGN: AlignConfig = {
-  maxDistance: 0, windowMs: 0, refineMs: 1500, refineStepMs: 0, maxGapMs: 3000,
+  maxDistance: 0, windowMs: 0, refineMs: 1500, refineStepMs: 0, maxGapMs: 3000, gapSpacingFactor: 0,
   // Each Chromaprint value summarises ~2 s of audio from its time onwards, so the last
   // value of a file accounts for its final seconds.
   maxMissRun: 24, minSegmentSamples: 24, maxTailMs: 2500, maxBitErrorRate: 0.35, berWindow: 16,
@@ -139,11 +144,18 @@ const flagsAudio = (A: Sequence, B: Sequence, shift: number, cfg: AlignConfig): 
   return { comparable, matched, score, error };
 };
 
+/** Mean time between samples (0 for fewer than two). */
+export const meanSpacing = (s: Sequence): number => {
+  const n = s.times.length;
+  return n < 2 ? 0 : (s.times[n - 1] - s.times[0]) / (n - 1);
+};
+
 /** Turn per-sample flags into segments on B's timeline (A side = B + offset). */
 export const segmentsFromFlags = (
   A: Sequence, B: Sequence, f: Flags, offset: number, cfg: AlignConfig,
 ): MatchedSegment[] => {
   const out: MatchedSegment[] = [];
+  const maxGap = Math.max(cfg.maxGapMs, cfg.gapSpacingFactor * Math.max(meanSpacing(A), meanSpacing(B)));
   let first = -1;
   let last = -1;
   let count = 0;
@@ -160,10 +172,18 @@ export const segmentsFromFlags = (
     first = -1;
     count = 0;
   };
+  // Informative samples of B since the last match that could not be checked (A had nothing
+  // usable nearby). A long gap made only of uninformative samples (black, flat frames) or of
+  // no samples at all says nothing against the match, so it does not split the segment.
+  let unverified = false;
   for (let j = 0; j < B.times.length; j++) {
-    if (!f.comparable[j]) continue;
+    if (!f.comparable[j]) {
+      if (!isSkip(B, j)) unverified = true;
+      continue;
+    }
     if (f.matched[j]) {
-      if (first >= 0 && B.times[j] - B.times[last] > cfg.maxGapMs) close();
+      if (first >= 0 && unverified && B.times[j] - B.times[last] > maxGap) close();
+      unverified = false;
       if (first < 0) first = j;
       last = j;
       count++;

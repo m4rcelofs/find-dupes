@@ -7,7 +7,8 @@
  * `commonMinFiles` *partial* partners (pairs where neither file is mostly inside the other)
  * is treated as boilerplate: it is cut from that file's matches and left out of its
  * coverage, before classifying. Full copies never count towards this, so a film with ten
- * duplicate copies does not erase itself, and a clip contained in a film is never cut.
+ * duplicate copies does not erase itself, and a clip contained in a film is never cut; and
+ * partners that are copies or parts of one another count once.
  */
 import type { MatchedSegment, PairRelation, GroupDetails } from '../types.js';
 import { unionLength, type Alignment } from './align.js';
@@ -29,8 +30,8 @@ export type RelationConfig = {
 export const DEFAULT_RELATIONS: RelationConfig = {
   duplicateCoverage: 0.9,
   containsCoverage: 0.8,
-  overlapMinMs: 60_000,
-  overlapMinFraction: 0.5,
+  overlapMinMs: 30_000,
+  overlapMinFraction: 0.4,
   overlapFloorMs: 5000,
   commonMinFiles: 3,
 };
@@ -113,14 +114,30 @@ export const buildRelations = (pairs: AlignedPair[], cfg: RelationConfig = DEFAU
     list.push(iv);
     m.set(partner, list);
   };
+  // Files where one is mostly inside the other (copies, trims, clips) form one family, and a
+  // family counts as a single partner: a compilation holding a scene from a film with seven
+  // copies shares it with one film, not seven files.
+  const parent = new Map<number, number>();
+  const find = (x: number): number => {
+    let r = x;
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(x, r);
+    return r;
+  };
+  const partialPairs: AlignedPair[] = [];
   for (const p of pairs) {
     const segs = p.alignment.segments;
     const covA = coverage(segs, 'a', p.durA);
     const covB = coverage(segs, 'b', p.durB);
-    if (covA >= cfg.containsCoverage || covB >= cfg.containsCoverage) continue;
-    for (const s of segs) {
-      note(p.a, p.b, [s.aStart, s.aEnd]);
-      note(p.b, p.a, [s.bStart, s.bEnd]);
+    if (covA >= cfg.containsCoverage || covB >= cfg.containsCoverage) {
+      const [ra, rb] = [find(p.a), find(p.b)];
+      if (ra !== rb) parent.set(Math.max(ra, rb), Math.min(ra, rb));
+    } else partialPairs.push(p);
+  }
+  for (const p of partialPairs) {
+    for (const s of p.alignment.segments) {
+      note(p.a, find(p.b), [s.aStart, s.aEnd]);
+      note(p.b, find(p.a), [s.bStart, s.bEnd]);
     }
   }
   const common = new Map<number, Interval[]>();
@@ -233,21 +250,25 @@ export const groupRelations = (relations: PairRelation[], duplicateStrategy: str
   }
 
   // A clip contained in three copies of a film is one finding, not three: partial relations
-  // are merged when their files fall in the same duplicate clusters, keeping the strongest.
+  // are merged when their files fall in the same duplicate clusters, keeping the strongest
+  // (a containment over an overlap, then the most shared time). A weaker copy can see only
+  // part of the clip (a sparser keyframe grid, say); that is still the same finding.
+  const rank = (r: PairRelation) => (r.kind === 'contains' ? 1 : 0);
   const partial = relations
     .filter((r) => r.kind !== 'duplicate')
-    .sort((x, y) => y.sharedMs - x.sharedMs || Math.max(y.coverageA, y.coverageB) - Math.max(x.coverageA, x.coverageB));
+    .sort((x, y) => rank(y) - rank(x) || y.sharedMs - x.sharedMs
+      || Math.max(y.coverageA, y.coverageB) - Math.max(x.coverageA, x.coverageB));
   const clusterOf = (f: number) => component.get(f) ?? f;
   const seen = new Map<string, GroupSpec>();
   for (const r of partial) {
     const ca = component.get(r.fileA);
     if (ca !== undefined && ca === component.get(r.fileB)) continue;
-    const key = `${r.kind}:${clusterOf(r.fileA)}:${clusterOf(r.fileB)}`;
+    const key = [clusterOf(r.fileA), clusterOf(r.fileB)].sort((x, y) => x - y).join(':');
     const existing = seen.get(key);
     if (existing) {
-      const rel = existing.details.relation!;
-      const extra = r.fileA === rel.fileA ? r.fileB : r.fileA;
-      existing.details.alsoIn = [...(existing.details.alsoIn ?? []), extra];
+      const alsoIn = new Set(existing.details.alsoIn ?? []);
+      for (const f of [r.fileA, r.fileB]) if (!existing.fileIds.includes(f)) alsoIn.add(f);
+      existing.details.alsoIn = [...alsoIn];
       continue;
     }
     const similarity = r.kind === 'contains' ? r.coverageB * 100 : Math.max(r.coverageA, r.coverageB) * 100;

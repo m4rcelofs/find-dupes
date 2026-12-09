@@ -119,7 +119,8 @@ const runPass = async (path: string, keyframesOnly: boolean, interval: number, o
  *
  * Long files decode keyframes only (`-skip_frame nokey`), which skips 95–99% of the decoding
  * work: encoders put keyframes every few seconds and at scene cuts, which is where matching
- * needs them. Short files, and files whose keyframes are too sparse to match on, are fully
+ * needs them. (Not `nointra`: with it ffmpeg attaches wrong timestamps to the frames it keeps,
+ * so samples land seconds away from where they really are.) Short files, and files whose keyframes are too sparse to match on, are fully
  * decoded and sampled at a fixed interval instead.
  */
 export const extractFrameSamples = async (path: string, opts: ExtractOptions = {}): Promise<FrameSamples> => {

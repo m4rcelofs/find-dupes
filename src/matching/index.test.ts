@@ -73,4 +73,15 @@ describe('audio candidates', () => {
     expect(cands.map((c) => [c.a, c.b])).toEqual([[1, 2]]);
     expect(Math.abs(cands[0].offsets[0] - 1000 * AUDIO_STEP)).toBeLessThanOrEqual(1000);
   });
+
+  it('finds a 30 s clip when no value survives exactly (cut between Chromaprint frames)', () => {
+    const song = randomAudio(4000, 3);
+    const idx = new SequenceIndex(AUDIO_INDEX, 'audio');
+    idx.add(1, song);
+    // ~242 values, every one 2 bits off: a bit error rate of 6%, as measured on a real cut.
+    idx.add(2, cutAudio(song, 2000, 2242, 2, 1));
+    const cands = idx.candidates();
+    expect(cands.map((c) => [c.a, c.b])).toEqual([[1, 2]]);
+    expect(Math.abs(cands[0].offsets[0] - 2000 * AUDIO_STEP)).toBeLessThanOrEqual(1000);
+  });
 });

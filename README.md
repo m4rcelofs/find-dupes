@@ -56,7 +56,7 @@ find-dupes scan /Volumes/Photos
 | `--semantic-distance <n>` | `10` | Semantic sequences: SimHash distance (0–64) counted as the same scene |
 | `--audio-error-rate <x>` | `0.35` | Audio sequences: bit error rate (0–1) counted as the same audio; unrelated audio is ~0.5 |
 | `--common-min-files <n>` | `3` | A stretch matched at the same place in this many otherwise-different files (series intros, credits, idents) is ignored |
-| `--overlap-min <seconds>` | `60` | Shortest partial overlap reported (shorter ones still count if they are at least half of the shorter file) |
+| `--overlap-min <seconds>` | `30` | Shortest partial overlap reported (shorter ones still count if they are at least 40% of the shorter file) |
 | `--compare-budget <minutes>` | `60` | Time spent measuring SSIM/VMAF between aligned copies (`quality` strategy). `0` disables |
 | `--no-vmaf` | off | Measure SSIM only when comparing copies (faster) |
 | `--jobs <n>` | half the CPU cores | Files analyzed in parallel |

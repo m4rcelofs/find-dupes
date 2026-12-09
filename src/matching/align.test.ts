@@ -1,5 +1,6 @@
 import { it, expect, describe } from 'vitest';
 import { alignPair, unionLength, VIDEO_ALIGN, AUDIO_ALIGN } from './align.js';
+import { SAMPLE_SKIP, type Sequence } from '../types.js';
 import { randomVideo, cutVideo, randomAudio, cutAudio, joinSequences, AUDIO_STEP } from './testSequences.js';
 
 const film = randomVideo(300, 1); // 600 s, a sample every 2 s
@@ -40,6 +41,42 @@ describe('video alignment', () => {
     const reuse = joinSequences([cutVideo(film, { from: 20, to: 60 }), cutVideo(film, { from: 200, to: 240 })]);
     const r = alignPair(film, reuse, [40_000, 320_000], false, VIDEO_ALIGN)!;
     expect(r.segments.map((s) => [s.bStart, s.aStart])).toEqual([[0, 40_000], [80_000, 400_000]]);
+  });
+});
+
+describe('gaps inside a match', () => {
+  const copy = () => cutVideo(film, { from: 0, to: 300 });
+  const markSkip = (seq: Sequence, fromMs: number, toMs: number) => {
+    seq.times.forEach((t, i) => { if (t >= fromMs && t < toMs) seq.flags[i] |= SAMPLE_SKIP; });
+  };
+  const spans = (A: Sequence, B: Sequence) => alignPair(A, B, [0], false, VIDEO_ALIGN)!.segments.map((s) => [s.bStart, s.bEnd]);
+
+  it('bridges a long blank stretch both copies share', () => {
+    const [a, b] = [copy(), copy()];
+    markSkip(a, 100_000, 160_000);
+    markSkip(b, 100_000, 160_000);
+    expect(spans(a, b)).toEqual([[0, 600_000]]);
+  });
+
+  it('splits where one file has content the other cannot confirm', () => {
+    const a = copy();
+    markSkip(a, 100_000, 160_000);
+    expect(spans(a, copy())).toEqual([[0, 100_000], [160_000, 600_000]]);
+  });
+
+  it('bridges the spacing of a sparsely sampled copy', () => {
+    // One sample every 16 s, like a re-encode with a long keyframe interval.
+    const sparse = copy();
+    const keep = [...sparse.times.keys()].filter((i) => i % 8 === 0);
+    const B: Sequence = {
+      ...sparse,
+      times: Uint32Array.from(keep, (i) => sparse.times[i]),
+      flags: Uint8Array.from(keep, (i) => sparse.flags[i]),
+      hashes: Uint32Array.from(keep.flatMap((i) => [...sparse.hashes.subarray(i * 4, i * 4 + 4)])),
+    };
+    const [seg] = alignPair(film, B, [0], false, VIDEO_ALIGN)!.segments;
+    expect(seg.bStart).toBe(0);
+    expect(seg.bEnd).toBeGreaterThanOrEqual(590_000);
   });
 });
 

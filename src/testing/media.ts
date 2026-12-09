@@ -53,31 +53,51 @@ export const writeMelodyWav = (path: string, seconds: number, seed: number, samp
   writeFileSync(path, Buffer.concat([header, data]));
 };
 
-/** lavfi source expression for scene `i` of a film seeded with `seed`. */
+/**
+ * lavfi source expression for scene `i` of a film seeded with `seed`.
+ *
+ * Most scenes are a slow camera move (pan, or pan plus zoom) across a still picture made by
+ * one of lavfi's generators, because that is how real shots behave: the picture drifts a few
+ * pixels per frame rather than changing completely. One scene in nine is `testsrc2`, whose
+ * moving patterns change much faster than real footage, as a high-motion stress case.
+ */
 export const sceneSource = (i: number, seed: number, w: number, h: number, rate: number, seconds: number): string => {
   const r = rng(seed * 1000 + i);
-  const size = `size=${w}x${h}:rate=${rate}`;
-  const kind = Math.floor(r() * 5);
-  let src: string;
+  // Eight kinds in nine are camera moves over a still; the ninth is high-motion testsrc2.
+  const roll = Math.floor(r() * 9);
+  const kind = roll === 8 ? 4 : roll % 4;
+  // The still is larger than the frame so the camera has room to move.
+  const W = Math.round(w * 1.6 / 2) * 2;
+  const H = Math.round(h * 1.4 / 2) * 2;
+  const color = () => Math.floor(r() * 0xffffff).toString(16).padStart(6, '0');
+  let still: string;
   switch (kind) {
     case 0:
-      src = `mandelbrot=${size}:start_x=${(-0.75 + r() * 0.3).toFixed(4)}:start_y=${(0.1 + r() * 0.2).toFixed(4)}:start_scale=${(1 + r() * 2).toFixed(2)}:end_scale=0.05`;
+      still = `mandelbrot=size=${W}x${H}:rate=1:start_x=${(-0.75 + r() * 0.3).toFixed(4)}:start_y=${(0.1 + r() * 0.2).toFixed(4)}:start_scale=${(0.3 + r() * 1.5).toFixed(2)}`;
       break;
     case 1:
-      // Rendered tiny and blown up: large moving blocks, like real shapes, not pixel noise.
-      src = `life=size=24x14:rate=${rate}:seed=${Math.floor(r() * 1e6)}:ratio=0.35:mold=4:life_color=#${Math.floor(r() * 0xffffff).toString(16).padStart(6, '0')}:death_color=#202060,scale=${w}:${h}:flags=neighbor`;
+      // Rendered tiny and blown up: large shapes, like real objects, not pixel noise.
+      still = `life=size=32x20:rate=1:seed=${Math.floor(r() * 1e6)}:ratio=0.35:life_color=#${color()}:death_color=#${color()},scale=${W}:${H}:flags=neighbor`;
       break;
     case 2:
-      src = `cellauto=size=32x18:rate=${rate}:rule=${[18, 30, 90, 110, 150][Math.floor(r() * 5)]}:seed=${Math.floor(r() * 1e6)}:scroll=1,scale=${w}:${h}:flags=neighbor`;
+      still = `cellauto=size=40x25:rate=1:rule=${[18, 30, 90, 110, 150][Math.floor(r() * 5)]}:seed=${Math.floor(r() * 1e6)}:scroll=0,scale=${W}:${H}:flags=neighbor`;
       break;
     case 3:
-      src = `gradients=${size}:seed=${Math.floor(r() * 1e6)}:speed=0.03:nb_colors=${3 + Math.floor(r() * 4)}`;
+      still = `gradients=size=${W}x${H}:rate=1:seed=${Math.floor(r() * 1e6)}:speed=0.00001:nb_colors=${3 + Math.floor(r() * 4)}`;
       break;
     default:
-      src = `testsrc2=${size}`;
+      return `testsrc2=size=${w}x${h}:rate=${rate},format=yuv420p,hue=h=${Math.floor(r() * 360)}:s=${(0.6 + r() * 0.8).toFixed(2)},setsar=1`;
   }
-  // Tint each scene differently so repeated generators still differ.
-  return `${src},format=yuv420p,hue=h=${Math.floor(r() * 360)}:s=${(0.6 + r() * 0.8).toFixed(2)},setsar=1`;
+  // Pan from one part of the still to another over the scene; sometimes push in as well.
+  const [x0, x1, y0, y1] = [r(), r(), r(), r()];
+  const frames = Math.round(seconds * rate);
+  const z = r() < 0.4 ? `1+0.5*on/${frames}` : '1';
+  const pos = (a: number, b: number, size: string) => `(${size}-${size}/zoom)*(${a.toFixed(3)}+(${(b - a).toFixed(3)})*on/${frames})`;
+  // zoompan's own output is a fixed w/zoom window of the still: always 1.6x/1.4x the frame
+  // at zoom 1, so the camera moves across the picture, scaled to the frame size.
+  const pan = `zoompan=z='${z}':x='${pos(x0, x1, 'iw')}':y='${pos(y0, y1, 'ih')}':d=1:s=${w}x${h}:fps=${rate}`;
+  return `${still},trim=end_frame=1,loop=loop=-1:size=1,setpts=N/${rate}/TB,format=yuv420p,`
+    + `hue=h=${Math.floor(r() * 360)}:s=${(0.6 + r() * 0.8).toFixed(2)},${pan},setsar=1`;
 };
 
 export type FilmOptions = {

@@ -68,6 +68,16 @@ describe('hashFrame', () => {
     expect(isLowInformation(hashFrame(new Uint8Array(96 * 54).fill(16), 96, 54))).toBe(true);
     expect(isLowInformation(hashFrame(picture(96, 54, 5), 96, 54))).toBe(false);
   });
+
+  it('keeps dim, low-contrast shots but not noisy black', () => {
+    // A soft horizontal gradient spanning 18 grey levels: stddev ≈ 5.
+    const dim = Uint8Array.from({ length: 96 * 54 }, (_, i) => 150 + Math.round(((i % 96) / 95) * 18));
+    expect(isLowInformation(hashFrame(dim, 96, 54))).toBe(false);
+    // Black with ±2 levels of compression noise.
+    let seed = 7;
+    const noisyBlack = Uint8Array.from({ length: 96 * 54 }, () => 16 + ((seed = (seed * 1103515245 + 12345) >>> 0) % 5) - 2);
+    expect(isLowInformation(hashFrame(noisyBlack, 96, 54))).toBe(true);
+  });
 });
 
 describe('helpers', () => {

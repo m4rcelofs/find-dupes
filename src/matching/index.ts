@@ -17,9 +17,12 @@
  * - video/semantic: locality-sensitive hashing on 64-bit hashes. Each table samples a fixed
  *   random subset of bit positions; two hashes a few bits apart agree on all sampled bits of
  *   at least one table with high probability. Lookup tables gather the bits a byte at a time.
- * - audio: the Chromaprint value itself. Values survive re-encoding exactly often enough, and
- *   a deterministic 1-in-N subsample (by value) keeps the index small while ensuring two
- *   copies of the same audio keep the same values.
+ * - audio: the same bit sampling over the 32-bit Chromaprint value. Exact values are not
+ *   enough: a clip cut at an arbitrary point sits a fraction of a Chromaprint frame off the
+ *   original's grid, and then only ~10% of its values survive exactly while most are within
+ *   a few bits. To keep the index small, only values with a few fixed bits all zero are
+ *   indexed (a 1-in-N subsample chosen by content, so two copies keep the same samples), and
+ *   the tables sample the remaining bits.
  *
  * Mirrored copies: video entries come in two orientations, the frame's hash (tag 0) and its
  * mirror image's hash (tag 1). Tag 0 ↔ tag 0 votes for a normal match, tag 0 ↔ tag 1 for a
@@ -30,11 +33,11 @@ import { SAMPLE_SKIP } from '../types.js';
 import { radixOrder } from './radix.js';
 
 export type IndexConfig = {
-  /** Hash tables (key functions). Ignored for audio, which uses a single exact-value key. */
+  /** Hash tables (key functions). */
   tables: number;
-  /** Bits sampled per table for 64-bit hashes. */
+  /** Bits sampled per table. */
   bitsPerKey: number;
-  /** Audio: keep a value when mix(value) % subsample === 0. */
+  /** Audio: index one value in `subsample` (a power of two), chosen by fixed bits being zero. */
   subsample: number;
   /** Offset bucket width (ms). */
   bucketMs: number;
@@ -58,7 +61,7 @@ export const VIDEO_INDEX: IndexConfig = {
 };
 
 export const AUDIO_INDEX: IndexConfig = {
-  tables: 1, bitsPerKey: 32, subsample: 8, bucketMs: 1000, maxRun: 200, maxRunFiles: 50,
+  tables: 4, bitsPerKey: 22, subsample: 8, bucketMs: 1000, maxRun: 200, maxRunFiles: 50,
   minVotes: 6, minVoteFraction: 0.25, mirror: false, maxCandidatesPerFile: 50,
 };
 
@@ -100,18 +103,30 @@ const mix32 = (x: number): number => {
   return (x ^ (x >>> 16)) >>> 0;
 };
 
-/** Fixed-seed bit positions per table, and byte lookup tables that gather them. */
-const buildBitTables = (tables: number, bits: number): Uint32Array[] => {
-  let seed = 0x5eed;
-  const rand = () => (seed = mix32(seed + 0x9e3779b9)) / 2 ** 32;
+const seededRandom = (seed: number) => () => (seed = mix32(seed + 0x9e3779b9)) / 2 ** 32;
+
+const shuffled = (xs: number[], rand: () => number): number[] => {
+  const out = [...xs];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+
+/** Audio: the bits that must be zero for a value to be indexed (log2(subsample) of them). */
+const audioSubsampleBits = (subsample: number): number[] =>
+  shuffled(Array.from({ length: 32 }, (_, i) => i), seededRandom(0xa0d10)).slice(0, Math.round(Math.log2(Math.max(1, subsample))));
+
+/**
+ * Fixed-seed bit positions per table, and byte lookup tables that gather them. Positions
+ * 0–31 are the lo word, 32–63 the hi word; `pool` limits which positions may be chosen.
+ */
+const buildBitTables = (tables: number, bits: number, pool: number[] = Array.from({ length: 64 }, (_, i) => i)): Uint32Array[] => {
+  const rand = seededRandom(0x5eed);
   const luts: Uint32Array[] = [];
   for (let t = 0; t < tables; t++) {
-    const positions = Array.from({ length: 64 }, (_, i) => i);
-    for (let i = 63; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      [positions[i], positions[j]] = [positions[j], positions[i]];
-    }
-    const chosen = positions.slice(0, bits);
+    const chosen = shuffled(pool, rand).slice(0, Math.min(bits, pool.length));
     // lut[k * 256 + v]: key bits contributed by byte k (0 = lowest byte of lo word) with value v.
     const lut = new Uint32Array(8 * 256);
     chosen.forEach((pos, keyBit) => {
@@ -133,7 +148,14 @@ export class SequenceIndex {
   private entryHi = new U32();
   private entryLo = new U32();
 
-  constructor(private readonly cfg: IndexConfig, private readonly kind: Sequence['kind']) {}
+  private readonly audioMask: number;
+  private readonly audioPool: number[];
+
+  constructor(private readonly cfg: IndexConfig, private readonly kind: Sequence['kind']) {
+    const zeroBits = audioSubsampleBits(cfg.subsample);
+    this.audioMask = zeroBits.reduce((m, b) => (m | (1 << b)) >>> 0, 0);
+    this.audioPool = Array.from({ length: 32 }, (_, i) => i).filter((b) => !zeroBits.includes(b));
+  }
 
   get files(): number {
     return this.fileIds.length;
@@ -152,8 +174,8 @@ export class SequenceIndex {
       if (seq.flags[i] & SAMPLE_SKIP) continue;
       if (this.kind === 'audio') {
         const v = seq.hashes[i];
-        if (mix32(v) % this.cfg.subsample !== 0) continue;
-        this.push(fileIdx, 0, seq.times[i], v, 0);
+        if ((v & this.audioMask) !== 0) continue;
+        this.push(fileIdx, 0, seq.times[i], 0, v);
         count++;
       } else {
         this.push(fileIdx, 0, seq.times[i], seq.hashes[i * w], seq.hashes[i * w + 1]);
@@ -174,10 +196,6 @@ export class SequenceIndex {
   private keysFor(table: number, luts: Uint32Array[], out: Uint32Array): void {
     const hi = this.entryHi.view();
     const lo = this.entryLo.view();
-    if (this.kind === 'audio') {
-      out.set(hi);
-      return;
-    }
     const lut = luts[table];
     for (let i = 0; i < out.length; i++) {
       const l = lo[i];
@@ -192,8 +210,8 @@ export class SequenceIndex {
     const n = this.entries;
     const files = this.entryFile.view();
     const times = this.entryTime.view();
-    const tables = this.kind === 'audio' ? 1 : this.cfg.tables;
-    const luts = this.kind === 'audio' ? [] : buildBitTables(tables, this.cfg.bitsPerKey);
+    const tables = this.cfg.tables;
+    const luts = buildBitTables(tables, this.cfg.bitsPerKey, this.kind === 'audio' ? this.audioPool : undefined);
     const keys = new Uint32Array(n);
     const runFiles = new Set<number>();
 
