@@ -51,7 +51,6 @@ find-dupes scan /Volumes/Photos
 | `--strategies <list>` | `all` | Comma-separated strategies to run: `exact`, `perceptual`, `metadata`, `audio`, `sequence`, `quality`, `semantic`. `all` runs every strategy, including `semantic` |
 | `--image-threshold <n>` | `10` | Hamming distance threshold for perceptual image matching (0–64) |
 | `--video-threshold <n>` | `10` | Hamming distance threshold for perceptual video matching (0–256) |
-| `--audio-threshold <n>` | `500` | Hamming distance threshold for audio fingerprint matching (0–7680) |
 | `--sequence-distance <n>` | `14` | Video sequences: frame hash distance (0–64) counted as the same frame |
 | `--semantic-distance <n>` | `9` | Semantic sequences: SimHash distance (0–64) counted as the same scene |
 | `--audio-error-rate <x>` | `0.35` | Audio sequences: bit error rate (0–1) counted as the same audio; unrelated audio is ~0.5 |
@@ -78,7 +77,7 @@ find-dupes scan ~/Photos --strategies exact,perceptual --image-threshold 5
 find-dupes scan ~/Photos --strategies all
 
 # Looser audio matching (more tolerant of re-encodes)
-find-dupes scan ~/Videos --strategies audio --audio-threshold 1000
+find-dupes scan ~/Videos --strategies audio --audio-error-rate 0.4
 
 # Everything (including AI scene matching), 8 files at a time
 find-dupes scan /Volumes/Movies --jobs 8
@@ -94,7 +93,7 @@ find-dupes scan /Volumes/Movies --strategies exact,perceptual,metadata,audio,seq
 | `exact` | Byte-for-byte identical files (same SHA-256) |
 | `perceptual` | Visually similar images or videos (dHash algorithm) |
 | `metadata` | Enrichment only: dimensions, duration, bitrate, codec/profile, fps, bit depth, HDR (PQ/HLG), interlacing, audio tracks and subtitle languages |
-| `audio` | Videos with the same audio track (Chromaprint/fpcalc): the first 30 s as one fingerprint, plus the full track as a time series that finds shared audio at any offset |
+| `audio` | Videos sharing audio (Chromaprint/fpcalc): the whole track as a time series, so it finds the same audio at any offset, as well as clips and partial overlaps |
 | `sequence` | Videos sharing content anywhere in their timeline: re-encodes, trimmed copies, clips cut from longer videos, partial overlaps, letterboxed and **mirrored** copies |
 | `quality` | Enrichment and comparison: picture area without black bars, suspected upscales ("fake 4K"), and measured SSIM/VMAF between aligned copies |
 | `semantic` | Copies that look different pixel-for-pixel but show the same scenes (colour grading, overlays, watermarks, re-framing), via CLIP image embeddings. Downloads an 89 MB model on first use. CLIP says "looks alike", so a match must also hold only at its own time offset and over several samples; footage that is all alike (one room, one kind of scene) can still produce false matches, so trust `sequence` and `audio` first |
@@ -160,7 +159,6 @@ Each threshold is a maximum Hamming distance. To convert to a minimum similarity
 |---|---|---|---|---|
 | `perceptualImage` | 64 bits | `(64 − t) / 64 × 100` | 10 | ≥ 84.4% |
 | `perceptualVideo` | 256 bits | `(256 − t) / 256 × 100` | 10 | ≥ 96.1% |
-| `audioFingerprint` | 7680 bits | `(7680 − t) / 7680 × 100` | 500 | ≥ 93.5% |
 
 A threshold of `0` means only exact matches; the maximum threshold for each strategy is its fingerprint size in bits.
 

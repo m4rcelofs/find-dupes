@@ -6,7 +6,6 @@ import { createExactHashStrategy } from '../strategies/exactHash.js';
 import { createMetadataStrategy } from '../strategies/metadata.js';
 import { createPerceptualImageStrategy } from '../strategies/perceptualImage.js';
 import { createPerceptualVideoStrategy } from '../strategies/perceptualVideo.js';
-import { createAudioFingerprintStrategy } from '../strategies/audioFingerprint.js';
 import { createAudioSequenceStrategy } from '../strategies/audioSequence.js';
 import { createVideoSequenceStrategy } from '../strategies/videoSequence.js';
 import { createVideoQualityStrategy } from '../strategies/videoQuality.js';
@@ -45,7 +44,6 @@ const GROUPING_LABELS: Record<string, string> = {
   exactHash: 'identical files',
   perceptualImage: 'similar images',
   perceptualVideo: 'similar videos',
-  audioFingerprint: 'same audio',
 };
 
 const buildStrategies = (selection: string, program: Command): Strategy[] => {
@@ -62,7 +60,6 @@ const buildStrategies = (selection: string, program: Command): Strategy[] => {
     strategies.push(createPerceptualVideoStrategy());
   }
   if (selected.includes('audio')) {
-    strategies.push(createAudioFingerprintStrategy());
     strategies.push(createAudioSequenceStrategy());
   }
   if (selected.includes('sequence')) strategies.push(createVideoSequenceStrategy());
@@ -85,11 +82,6 @@ program
     if (isNaN(n) || n < 0 || n > 256) throw new InvalidArgumentError('Must be an integer between 0 and 256.');
     return n;
   }, 10)
-  .option('--audio-threshold <n>', 'Hamming distance threshold for audio fingerprint (0-7680)', (v) => {
-    const n = parseInt(v, 10);
-    if (isNaN(n) || n < 0 || n > 7680) throw new InvalidArgumentError('Must be an integer between 0 and 7680.');
-    return n;
-  }, 500)
   .option('--sequence-distance <n>', 'Video sequences: frame hash distance counted as the same frame (0-64)', intIn(0, 64), 14)
   .option('--semantic-distance <n>', 'Semantic sequences: SimHash distance counted as the same scene (0-64)', intIn(0, 64), 9)
   .option('--audio-error-rate <x>', 'Audio sequences: bit error rate counted as the same audio (0-1)', floatIn(0, 1), 0.35)
@@ -105,7 +97,7 @@ program
   .option('--force', 'Ignore cached fingerprints and re-run all strategies on every file', false)
   .option('--verbose', 'Print details for each fingerprint error', false)
   .action(async (rootDir: string, opts: {
-    strategies: string; imageThreshold: number; videoThreshold: number; audioThreshold: number; db?: string; force: boolean; verbose: boolean;
+    strategies: string; imageThreshold: number; videoThreshold: number; db?: string; force: boolean; verbose: boolean;
     sequenceDistance: number; semanticDistance: number; audioErrorRate: number; commonMinFiles: number; overlapMin: number;
     compareBudget: number; vmaf: boolean; jobs: number; stage: boolean; stageDir: string; stageMax: number;
   }) => {
@@ -118,7 +110,6 @@ program
     const thresholds: Record<string, number> = {
       perceptualImage: opts.imageThreshold,
       perceptualVideo: opts.videoThreshold,
-      audioFingerprint: opts.audioThreshold,
     };
 
     const isTTY = process.stdout.isTTY ?? false;

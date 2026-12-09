@@ -414,3 +414,14 @@ describe('reusing caches of other scans', () => {
     expect(s3.calls).toBe(0);
   });
 });
+
+it('clears groups an older version left from the retired audioFingerprint strategy', async () => {
+  copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+  const store = createCacheStore(dbPath);
+  const a = store.upsertFile({ path: join(root, 'a.jpg'), size: 1, mtime: 1, mimeType: 'image/jpeg' });
+  const g = store.insertMatchGroup('audioFingerprint', 'fp', 99);
+  store.insertMatchGroupMember(g, a, 1);
+  await runScan({ rootDir: root, store, strategies: [createExactHashStrategy()], thresholds: {}, onProgress: () => {} });
+  expect(store.getGroupsWithMembers().filter((x) => x.strategy === 'audioFingerprint')).toEqual([]);
+  store.close();
+});

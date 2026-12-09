@@ -17,7 +17,15 @@ import { SHA256_KEY } from '../strategies/exactHash.js';
  * used for quality scoring and UI display, not for identifying duplicates.
  * Adding a new grouping strategy requires adding its name here.
  */
-const GROUPING_STRATEGY_NAMES = new Set(['exactHash', 'perceptualImage', 'perceptualVideo', 'audioFingerprint']);
+const GROUPING_STRATEGY_NAMES = new Set(['exactHash', 'perceptualImage', 'perceptualVideo']);
+
+/**
+ * Grouping strategies no longer run, whose groups an older scan may have left in the
+ * database: cleared on every scan so the report stops showing them.
+ * `audioFingerprint` (the first 30 s of audio as one fingerprint) compared every pair of
+ * files; `audioSequence` finds the same files, and more, from the whole track.
+ */
+const RETIRED_GROUPING_STRATEGIES = ['audioFingerprint'];
 
 /**
  * Returns true if a strategy applies to the given MIME type.
@@ -251,6 +259,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   const liveFileIds = new Set([...allFilesMap.values()].filter((f) => !f.deleted).map((f) => f.id));
 
   const groupingStrategies = strategies.filter((s) => GROUPING_STRATEGY_NAMES.has(s.name));
+  for (const name of RETIRED_GROUPING_STRATEGIES) store.clearMatchGroupsForStrategy(name);
 
   for (const strategy of groupingStrategies) {
     store.clearMatchGroupsForStrategy(strategy.name);

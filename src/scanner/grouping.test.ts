@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupExact, groupPerceptual } from './grouping.js';
+import { groupExact, groupPerceptual, groupPerceptualAllPairs } from './grouping.js';
 
 type FingerprintEntry = { fileId: number; fingerprint: string };
 
@@ -127,4 +127,54 @@ describe('groupPerceptual', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].fileIds).toHaveLength(3);
   });
+});
+
+describe('groupPerceptual with an index', () => {
+  /** Seeded random fingerprints, with families of near-copies (a few flipped bits each). */
+  const library = (bits: number, families: number, perFamily: number, loners: number, maxFlips: number) => {
+    // mulberry32: a simple LCG repeats too soon and would make most 'random' entries equal.
+    let seed = 42;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+    };
+    const words = () => Array.from({ length: bits / 32 }, () => Math.floor(rand() * 2 ** 32) >>> 0);
+    const hex = (w: number[]) => w.map((x) => x.toString(16).padStart(8, '0')).join('');
+    const entries: FingerprintEntry[] = [];
+    let id = 1;
+    for (let f = 0; f < families; f++) {
+      const base = words();
+      for (let k = 0; k < perFamily; k++) {
+        const copy = [...base];
+        const flips = Math.floor(rand() * (maxFlips + 1));
+        for (let b = 0; b < flips; b++) {
+          const bit = Math.floor(rand() * bits);
+          copy[bit >> 5] = (copy[bit >> 5] ^ (1 << (bit & 31))) >>> 0;
+        }
+        entries.push({ fileId: id++, fingerprint: hex(copy) });
+      }
+    }
+    for (let l = 0; l < loners; l++) entries.push({ fileId: id++, fingerprint: hex(words()) });
+    // Shuffle, so families are spread through the list.
+    for (let i = entries.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [entries[i], entries[j]] = [entries[j], entries[i]];
+    }
+    return entries;
+  };
+
+  for (const [bits, threshold] of [[64, 10], [256, 10], [64, 20], [7680, 500]] as const) {
+    it(`gives exactly the all-pairs result (${bits}-bit, threshold ${threshold})`, async () => {
+      const entries = library(bits, 40, 4, bits > 1000 ? 100 : 600, Math.ceil(threshold * 0.8));
+      const expected = await groupPerceptualAllPairs(entries, threshold);
+      // The planted families are found (some may split where copies drift apart). Random
+      // loners stay out, except at a loose 64-bit threshold where chance matches are common.
+      expect(expected.length).toBeGreaterThanOrEqual(35);
+      if (!(bits === 64 && threshold > 10)) expect(expected.flatMap((g) => g.fileIds).length).toBeLessThanOrEqual(160);
+      expect(await groupPerceptual(entries, threshold)).toEqual(expected);
+    });
+  }
 });

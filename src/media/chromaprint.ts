@@ -19,7 +19,7 @@ export const parseFpcalcRaw = (stdout: string, path = ''): RawChromaprint => {
 
 /**
  * Fingerprints the whole audio track (`-length 0`; fpcalc's default stops at 120 s).
- * Shared through the media context so `audioFingerprint` and `audioSequence` decode once.
+ * Shared through the media context, so a file's audio is decoded once per scan.
  */
 export const runFpcalcFull: FpcalcFn = async (path, durationSec) => {
   const { stdout } = await runProcess('fpcalc', ['-raw', '-length', '0', path], {
