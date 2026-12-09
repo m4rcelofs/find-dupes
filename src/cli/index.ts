@@ -16,7 +16,7 @@ import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
-import { formatBytes } from './format.js';
+import { formatBytes, formatRate, formatElapsed } from './format.js';
 
 const intIn = (min: number, max: number) => (v: string): number => {
   const n = Number(v);
@@ -114,9 +114,12 @@ program
       process.stdout.write(isTTY ? `\x1b[2K\r${out}` : `${line}\n`);
     };
 
+    const startedAt = Date.now();
     const onProgress = (event: ScanProgressEvent) => {
       if (event.type === 'file') {
-        writeLine(`[${event.current}/${event.total}] ${event.path}`);
+        // Average over the run so far; it settles once a few files have finished.
+        const rate = formatRate(event.scannedBytes, Date.now() - startedAt);
+        writeLine(`[${event.current}/${event.total}]${rate ? ` ${rate}` : ''} ${event.path}`);
       } else if (event.type === 'grouping') {
         writeLine('Grouping…');
       } else if (event.type === 'matching') {
@@ -136,7 +139,10 @@ program
         const dupeWord = event.fileCount === 1 ? 'file' : 'files';
         const scanned = event.totalFiles - event.skipped;
         const cacheNote = event.skipped > 0 ? ` (${event.skipped} from cache)` : '';
-        console.log(`Scanned ${scanned} file(s), ${formatBytes(event.scannedBytes)}${cacheNote}. Folder total: ${event.totalFiles} file(s), ${formatBytes(event.totalBytes)}.`);
+        const elapsed = Date.now() - startedAt;
+        const rate = formatRate(event.scannedBytes, elapsed);
+        const timing = ` in ${formatElapsed(elapsed)}${rate ? `, ${rate}` : ''}`;
+        console.log(`Scanned ${scanned} file(s), ${formatBytes(event.scannedBytes)}${cacheNote}${timing}. Folder total: ${event.totalFiles} file(s), ${formatBytes(event.totalBytes)}.`);
         console.log(`Found ${event.count} duplicate group(s) containing ${event.fileCount} ${dupeWord}.`);
         if (event.errors > 0) {
           console.log(`Fingerprint errors: ${event.errors} (corrupt files or missing tools).`);

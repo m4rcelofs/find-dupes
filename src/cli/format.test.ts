@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatBytes } from './format.js';
+import { formatBytes, formatRate, formatElapsed } from './format.js';
 
 describe('formatBytes', () => {
   it('formats decimal units', () => {
@@ -13,5 +13,25 @@ describe('formatBytes', () => {
   it('rounds up to the next unit instead of showing 1000', () => {
     expect(formatBytes(999_999)).toBe('1.0 MB');
     expect(formatBytes(9_960)).toBe('10 KB');
+  });
+});
+
+describe('formatRate', () => {
+  it('shows bytes per second', () => {
+    expect(formatRate(250_000_000, 2000)).toBe('125 MB/s');
+    expect(formatRate(3_000_000_000, 1000)).toBe('3.0 GB/s');
+  });
+
+  it('is empty until there is something to measure', () => {
+    expect(formatRate(0, 5000)).toBe('');
+    expect(formatRate(1_000_000, 0)).toBe('');
+  });
+});
+
+describe('formatElapsed', () => {
+  it('shows seconds, minutes or hours', () => {
+    expect(formatElapsed(4_200)).toBe('4s');
+    expect(formatElapsed(125_000)).toBe('2m 05s');
+    expect(formatElapsed(3 * 3600_000 + 7 * 60_000 + 30_000)).toBe('3h 07m');
   });
 });

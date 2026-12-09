@@ -179,7 +179,11 @@ export type ReportAction = {
 };
 
 export type ScanProgressEvent =
-  | { type: 'file'; path: string; current: number; total?: number }
+  | {
+      type: 'file'; path: string; current: number; total?: number;
+      /** Bytes of files analysed so far this run, counted when each one finishes (cached files excluded). */
+      scannedBytes: number;
+    }
   | { type: 'grouping' }
   | { type: 'matching'; kind: string; stage: string; files?: number; candidates?: number; done?: number; relations?: number }
   | { type: 'error'; path: string; strategy: string; message: string }

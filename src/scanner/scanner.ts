@@ -113,7 +113,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
 
   const processFile = async (walkedFile: typeof liveFiles[number]): Promise<void> => {
     current++;
-    onProgress({ type: 'file', path: walkedFile.path, current, total: liveFiles.length });
+    onProgress({ type: 'file', path: walkedFile.path, current, total: liveFiles.length, scannedBytes });
 
     const existing = store.getFileByPath(walkedFile.path);
     const applicable = strategies.filter((s) => strategyApplies(s, walkedFile.mimeType));
@@ -126,15 +126,15 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
       });
       if (missing.length === 0) skipped++;
       else {
-        scannedBytes += walkedFile.size;
         await runStrategies(walkedFile, existing.id, missing);
+        scannedBytes += walkedFile.size;
       }
     } else {
       // New or modified file — invalidate stale results, then upsert
       if (existing) store.invalidateFile(existing.id);
       const fileId = store.upsertFile(walkedFile);
-      scannedBytes += walkedFile.size;
       await runStrategies(walkedFile, fileId, applicable);
+      scannedBytes += walkedFile.size;
     }
   };
 

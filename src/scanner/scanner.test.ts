@@ -160,6 +160,17 @@ describe('strategy versions, shared context, sequences and jobs', () => {
     store.close();
   });
 
+  it('reports bytes of finished files in each file event, for a throughput readout', async () => {
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'b.jpg'));
+    const size = statSync(join(root, 'a.jpg')).size;
+    const store = createCacheStore(dbPath);
+    const done: number[] = [];
+    await runScan({ rootDir: root, store, strategies: [fakeStrategy()], thresholds: {}, onProgress: (e) => { if (e.type === 'file') done.push(e.scannedBytes); } });
+    expect(done).toEqual([0, size]);
+    store.close();
+  });
+
   it('re-runs a cached strategy when its version changes', async () => {
     copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
     const store = createCacheStore(dbPath);
