@@ -184,6 +184,8 @@ export type ReportAction = {
 };
 
 export type ScanProgressEvent =
+  /** The folder has been listed: supported files found and their total size. */
+  | { type: 'walked'; files: number; bytes: number }
   /** Results reused from earlier scans of subfolders or parent folders, per database root. */
   | { type: 'cacheImport'; sources: Array<{ root: string; files: number }> }
   | {

@@ -139,6 +139,7 @@ program
       return formatRate(copiedBytes, copyingMs);
     };
 
+    let printVolume = (_bytes: number) => {};
     const onProgress = (event: ScanProgressEvent) => {
       if (event.type === 'file') {
         const { current, total, path, scannedBytes } = event;
@@ -158,6 +159,8 @@ program
         else if (event.stage === 'comparing') writeLine(`Comparing copies' quality: group ${event.done}/${event.candidates}`);
         else if (event.stage === 'compared') writeLine(`Compared quality: ${event.done} measured, ${event.candidates} cached, ${event.relations} skipped (budget)`);
         else writeLine(`${what}: ${event.relations} relation(s) found`);
+      } else if (event.type === 'walked') {
+        printVolume(event.bytes);
       } else if (event.type === 'cacheImport') {
         // Subfolders by their path from the scan root; parent folders in full.
         const name = (root: string) => {
@@ -199,13 +202,14 @@ program
     };
 
     const volume = await describeVolume(absRoot);
-    const share = volume?.network ? `Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}).` : '';
 
     // --stage: copy each file locally once. Pointless on a local disk; when the volume type
-    // is unknown, trust the flag.
+    // is unknown, trust the flag. What it does is reported with the volume, once the folder
+    // has been listed and its size is known.
     let stager: Stager | undefined;
+    let stageNote = '';
     if (opts.stage && volume && !volume.network) {
-      console.log(`--stage ignored: ${absRoot} is on a local disk.`);
+      stageNote = `--stage ignored: ${absRoot} is on a local disk.`;
     } else if (opts.stage) {
       const stageDir = resolve(opts.stageDir);
       mkdirSync(stageDir, { recursive: true });
@@ -219,11 +223,22 @@ program
       // Ctrl-C skips the finally below: remove the copies on the way out.
       const s = stager;
       process.once('SIGINT', () => { s.closeSync(); process.exit(130); });
-      if (share) console.log(share);
-      console.log(`Stage dir (up to ${formatBytes(maxBytes)}): ${stager.sessionDir}`);
-    } else if (share) {
-      console.log(`${share} Add --stage to copy each file locally once instead of reading it several times over the network.`);
+      stageNote = `Stage dir (up to ${formatBytes(maxBytes)}): ${stager.sessionDir}`;
     }
+
+    /** "Scanning a network share (smbfs, //nas/Movies, 1.2 TB)." and what --stage does there. */
+    printVolume = (bytes: number) => {
+      const size = formatBytes(bytes);
+      if (volume?.network) {
+        const tip = opts.stage ? '' : ' Add --stage to copy each file locally once instead of reading it several times over the network.';
+        console.log(`Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}, ${size}).${tip}`);
+      } else if (volume) {
+        console.log(`Scanning a local folder (${volume.type}, ${size}).`);
+      } else {
+        console.log(`Scanning ${absRoot} (${size}).`);
+      }
+      if (stageNote) console.log(stageNote);
+    };
 
     try {
       const quality = strategies.some((s) => s.name === 'videoQuality');

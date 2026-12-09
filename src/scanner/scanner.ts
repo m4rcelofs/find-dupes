@@ -90,6 +90,8 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
     ignoredDirs++;
     ignoredFiles += fileCount;
   }, (dbPath) => foundDbs.push(dbPath));
+  const totalBytes = liveFiles.reduce((sum, f) => sum + f.size, 0);
+  onProgress({ type: 'walked', files: liveFiles.length, bytes: totalBytes });
 
   store.recordRoot();
 
@@ -333,6 +335,6 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   const groups = store.getGroupsWithMembers();
   const fileCount = groups.reduce((sum, g) => sum + g.members.length, 0);
   onProgress({ type: 'groups', count: groups.length, fileCount, totalFiles: liveFiles.length, skipped, errors, ignoredDirs, ignoredFiles,
-    scannedBytes, totalBytes: liveFiles.reduce((sum, f) => sum + f.size, 0),
+    scannedBytes, totalBytes,
   });
 };

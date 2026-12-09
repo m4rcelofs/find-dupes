@@ -146,6 +146,17 @@ describe('strategy versions, shared context, sequences and jobs', () => {
     return s;
   };
 
+  it('reports the files and size of the folder once listed, before analysing any', async () => {
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
+    copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'b.jpg'));
+    const size = statSync(join(root, 'a.jpg')).size;
+    const store = createCacheStore(dbPath);
+    const events: ScanProgressEvent[] = [];
+    await runScan({ rootDir: root, store, strategies: [fakeStrategy()], thresholds: {}, onProgress: (e) => events.push(e) });
+    expect(events[0]).toEqual({ type: 'walked', files: 2, bytes: 2 * size });
+    store.close();
+  });
+
   it('reports bytes analysed this run and the folder total', async () => {
     copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'a.jpg'));
     copyFileSync(join(FIXTURES, 'red-10x10.jpg'), join(root, 'b.jpg'));
