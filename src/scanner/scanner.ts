@@ -81,6 +81,8 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
     ignoredFiles += fileCount;
   });
 
+  store.recordRoot();
+
   // Step 2: Mark deleted files (files in DB that are no longer on disk)
   store.markDeletedExcept(new Set(liveFiles.map((f) => f.path)));
 

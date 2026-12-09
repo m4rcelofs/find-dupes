@@ -7,11 +7,20 @@ const LABELS: Record<string, string> = {
   perceptualImage: 'Similar images',
   perceptualVideo: 'Similar videos',
   audioFingerprint: 'Audio',
+  videoSequence: 'Same video (aligned)',
+  audioSequence: 'Same audio (aligned)',
+  semanticVideo: 'Same scenes (AI)',
+  sharedVideoParts: 'Shared video parts',
+  sharedAudioParts: 'Shared audio parts',
+  sharedSemanticParts: 'Shared scenes (AI)',
   metadata: 'Metadata',
 };
 
 /** Fixed display order, so the filter bar does not reshuffle as counts change. */
-const ORDER = ['exactHash', 'perceptualImage', 'perceptualVideo', 'audioFingerprint', 'metadata'];
+const ORDER = [
+  'exactHash', 'perceptualImage', 'perceptualVideo', 'videoSequence', 'semanticVideo', 'audioFingerprint', 'audioSequence',
+  'sharedVideoParts', 'sharedAudioParts', 'sharedSemanticParts', 'metadata',
+];
 
 const rank = (strategy: string) => {
   const i = ORDER.indexOf(strategy);

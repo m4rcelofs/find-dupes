@@ -11,15 +11,24 @@
     isBest: boolean;
     badgeLabel: string;
     strategy: string;
+    /** Matched stretches of this file, as [start, end] fractions of its length. */
+    segments?: Array<[number, number]>;
+    /** This copy is a mirror image of the group's first member. */
+    mirrored?: boolean;
+    /** Measured quality against the group's best copy. */
+    metric?: string | null;
   };
 
-  const { member, decision, onKeep, onDelete, isBest, badgeLabel, strategy }: Props = $props();
+  const { member, decision, onKeep, onDelete, isBest, badgeLabel, strategy, segments = [], mirrored = false, metric = null }: Props = $props();
 
   const hashLabel: Record<string, string> = {
     exactHash: 'SHA-256',
     audioFingerprint: 'Chromaprint',
     perceptualVideo: 'Video pHash',
     perceptualImage: 'pHash',
+    videoSequence: 'Keyframe pHashes',
+    audioSequence: 'Chromaprint (full)',
+    semanticVideo: 'CLIP SimHashes',
   };
 
   const formatSize = (bytes: number) =>
@@ -71,6 +80,9 @@
       {:else if badgeLabel}
         <span class="badge" class:best={isBest}>{badgeLabel}</span>
       {/if}
+      {#if mirrored}
+        <span class="badge mirrored" title="This copy is flipped left-to-right">Mirrored</span>
+      {/if}
       <span class="info-wrap" bind:this={infoWrapEl}>
         <button class="info-icon" onclick={toggleInfo} aria-label="File info" aria-expanded={infoOpen}>ℹ</button>
         <div class="info-popup" class:open={infoOpen}>
@@ -103,6 +115,16 @@
         <li>{formatDuration(member.metadata.duration)}</li>
       {/if}
     </ul>
+    {#if segments.length}
+      <div class="timeline" title="Matched stretches of this file">
+        {#each segments as [start, end], i (i)}
+          <span style="left: {start * 100}%; width: {Math.max(0.5, (end - start) * 100)}%"></span>
+        {/each}
+      </div>
+    {/if}
+    {#if metric}
+      <div class="metric">{metric}</div>
+    {/if}
     {#if chips.length}
       <ul class="chips">
         {#each chips as chip (chip)}<li>{chip}</li>{/each}
@@ -153,6 +175,10 @@
   .path { display: block; margin: 0.4rem 0; color: #88aaff; text-decoration: none; word-break: break-all; }
   ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.4rem; opacity: 0.7; }
   ul.chips { margin-top: 0.3rem; opacity: 0.85; font-size: 0.8em; }
+  .timeline { position: relative; height: 6px; margin-top: 0.4rem; background: #333; border-radius: 3px; overflow: hidden; }
+  .timeline span { position: absolute; top: 0; bottom: 0; background: #2a6; }
+  .metric { margin-top: 0.3rem; font-size: 0.8em; opacity: 0.85; }
+  .badge.mirrored { background: #6a3fa0; color: #fff; margin-left: 0.3rem; }
   ul.chips li { border: 1px solid #444; border-radius: 3px; padding: 0 0.3rem; }
   .actions { display: flex; gap: 0.5rem; padding: 0.5rem 0.75rem; border-top: 1px solid #222; }
   .keep-btn, .del-btn { flex: 1; padding: 0.4rem; border: 1px solid #444; background: transparent; color: #ccc; border-radius: 4px; cursor: pointer; }

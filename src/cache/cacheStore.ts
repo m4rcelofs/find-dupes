@@ -61,6 +61,12 @@ const MIGRATIONS = `
     PRIMARY KEY (file_id, kind)
   );
 
+  -- Key/value facts about the database itself, e.g. the scan root that stored paths are relative to.
+  CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
   -- Measured quality of one copy against a reference copy (SSIM/VMAF). Keyed by both files'
   -- size+mtime so a changed file invalidates the measurement.
   CREATE TABLE IF NOT EXISTS pair_metrics (
@@ -85,6 +91,24 @@ const toUint32 = (b: Buffer): Uint32Array => {
   const out = new Uint32Array(b.byteLength / 4);
   new Uint8Array(out.buffer).set(b);
   return out;
+};
+
+/**
+ * The scan root recorded in an existing database, if any. Opened read-only, so it is safe
+ * to call before deciding which root to open the store with.
+ */
+export const readStoredRoot = (dbPath: string): string | undefined => {
+  try {
+    const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    try {
+      const row = db.prepare("SELECT value FROM meta WHERE key = 'root'").get() as { value: string } | undefined;
+      return row?.value;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
 };
 
 /** Structural type of the cache store — derived automatically from the factory return. */
@@ -433,6 +457,14 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     db.prepare('DELETE FROM report_actions').run();
   };
 
+  /**
+   * Record the root stored paths are relative to, so `report --db <path>` finds the files
+   * without being told the root again. Called by scans only.
+   */
+  const recordRoot = (): void => {
+    if (rootDir) db.prepare("INSERT INTO meta (key, value) VALUES ('root', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(rootDir);
+  };
+
   const close = () => db.close();
 
   return {
@@ -440,6 +472,6 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
     upsertSequence, getSequence, iterateSequences, getPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
-    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, close,
+    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, close,
   };
 };

@@ -140,6 +140,11 @@ export type GroupDetails = {
   mirrored?: boolean;
   /** Members that are mirror images relative to the first member's orientation. */
   mirroredFileIds?: number[];
+  /**
+   * Other files that relate to fileB the same way as fileA does — fileA's duplicates. The
+   * relation is reported once, against the best-matching copy, and these are listed.
+   */
+  alsoIn?: number[];
   metrics?: PairMetrics[];
 };
 

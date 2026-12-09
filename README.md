@@ -48,10 +48,18 @@ find-dupes scan /Volumes/Photos
 
 | Flag | Default | Description |
 |---|---|---|
-| `--strategies <list>` | `all` | Comma-separated strategies to run: `exact`, `perceptual`, `metadata`, `audio`, or `all` |
+| `--strategies <list>` | `all` | Comma-separated strategies to run: `exact`, `perceptual`, `metadata`, `audio`, `sequence`, `quality`, `semantic`. `all` means everything except `semantic`; combine as `all,semantic` |
 | `--image-threshold <n>` | `10` | Hamming distance threshold for perceptual image matching (0–64) |
 | `--video-threshold <n>` | `10` | Hamming distance threshold for perceptual video matching (0–256) |
 | `--audio-threshold <n>` | `500` | Hamming distance threshold for audio fingerprint matching (0–7680) |
+| `--sequence-distance <n>` | `14` | Video sequences: frame hash distance (0–64) counted as the same frame |
+| `--semantic-distance <n>` | `10` | Semantic sequences: SimHash distance (0–64) counted as the same scene |
+| `--audio-error-rate <x>` | `0.35` | Audio sequences: bit error rate (0–1) counted as the same audio; unrelated audio is ~0.5 |
+| `--common-min-files <n>` | `3` | A stretch matched at the same place in this many otherwise-different files (series intros, credits, idents) is ignored |
+| `--overlap-min <seconds>` | `60` | Shortest partial overlap reported (shorter ones still count if they are at least half of the shorter file) |
+| `--compare-budget <minutes>` | `60` | Time spent measuring SSIM/VMAF between aligned copies (`quality` strategy). `0` disables |
+| `--no-vmaf` | off | Measure SSIM only when comparing copies (faster) |
+| `--jobs <n>` | half the CPU cores | Files analyzed in parallel |
 | `--db <path>` | `<root-dir>/.find-dupes.db` | Path to the SQLite database |
 
 **Examples:**
@@ -68,6 +76,9 @@ find-dupes scan ~/Photos --strategies all
 
 # Looser audio matching (more tolerant of re-encodes)
 find-dupes scan ~/Videos --strategies audio --audio-threshold 1000
+
+# Everything, including AI scene matching, with 8 files at a time
+find-dupes scan /Volumes/Movies --strategies all,semantic --jobs 8
 ```
 
 **Strategies:**
@@ -76,8 +87,39 @@ find-dupes scan ~/Videos --strategies audio --audio-threshold 1000
 |---|---|
 | `exact` | Byte-for-byte identical files (same SHA-256) |
 | `perceptual` | Visually similar images or videos (dHash algorithm) |
-| `metadata` | Files with identical dimensions/duration/bitrate |
-| `audio` | Videos with the same audio track (Chromaprint/fpcalc) |
+| `metadata` | Enrichment only: dimensions, duration, bitrate, codec/profile, fps, bit depth, HDR (PQ/HLG), interlacing, audio tracks and subtitle languages |
+| `audio` | Videos with the same audio track (Chromaprint/fpcalc): the first 30 s as one fingerprint, plus the full track as a time series that finds shared audio at any offset |
+| `sequence` | Videos sharing content anywhere in their timeline: re-encodes, trimmed copies, clips cut from longer videos, partial overlaps, letterboxed and **mirrored** copies |
+| `quality` | Enrichment and comparison: picture area without black bars, suspected upscales ("fake 4K"), and measured SSIM/VMAF between aligned copies |
+| `semantic` | Opt-in. Copies that look different pixel-for-pixel but show the same scenes (colour grading, overlays, watermarks, re-framing), via CLIP image embeddings. Downloads an 89 MB model on first use |
+
+### How video matching works
+
+Whole-file fingerprints can only say "same or not". The `sequence`, `audio` and `semantic`
+strategies instead keep a fingerprint **per moment of the video** and look for stretches of
+time that line up between files:
+
+1. **Sampling.** One ffmpeg pass per file decodes keyframes only (long files) or every
+   frame at a fixed interval (files under 2 minutes, or with very sparse keyframes). Frames
+   are cropped to the picture area (black bars removed) and hashed with a 64-bit DCT pHash,
+   plus the hash of the mirrored frame. Audio uses Chromaprint over the whole track; the
+   semantic strategy uses CLIP embeddings reduced to 64-bit SimHashes.
+2. **Candidates.** Hashes are indexed (locality-sensitive keys, radix sort); matching keys
+   vote for a (file pair, time offset). This never compares every file with every other.
+3. **Alignment.** Each candidate pair is verified along the shorter file's timeline,
+   giving the exact matched segments and offset.
+4. **Relations.** `duplicate` (both ≥ 90% covered), `contains` (the shorter ≥ 80% inside
+   the longer), or `overlap` (shared stretch). Stretches shared at the same place by many
+   otherwise-different files — series intros, end credits — are ignored.
+
+Duplicates are grouped as **Same video / Same audio / Same scenes**; contains/overlap pairs
+as **Shared video parts / Shared audio parts / Shared scenes**. The report shows where the
+files match on a timeline under each video, and **Play All** lines the copies up at their
+offsets.
+
+The `quality` strategy also measures copies against the best one (SSIM, and VMAF unless
+`--no-vmaf`). If a smaller copy scores VMAF ≥ 95 against it, the two look the same and the
+smaller one is recommended. That is how a fake 4K upscale loses to the 1080p file it came from.
 
 **Threshold → similarity %**
 
@@ -123,7 +165,7 @@ find-dupes report /Volumes/Photos
 
 | Flag | Default | Description |
 |---|---|---|
-| `--db <path>` | `<root-dir>/.find-dupes.db` | Path to the SQLite database from a previous scan |
+| `--db <path>` | `<root-dir>/.find-dupes.db` | Path to the SQLite database from a previous scan. Without `<root-dir>`, the root recorded by the scan is used |
 | `--port <n>` | `3000` | Port to listen on |
 | `--dry-run` | off | Log what would be trashed without moving anything |
 | `--no-trash-fallback` | off | Report an error instead of using `.find-dupes-trash/` on volumes with no system trash |

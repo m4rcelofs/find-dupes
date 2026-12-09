@@ -232,12 +232,26 @@ export const groupRelations = (relations: PairRelation[], duplicateStrategy: str
     });
   }
 
-  for (const r of relations) {
-    if (r.kind === 'duplicate') continue;
+  // A clip contained in three copies of a film is one finding, not three: partial relations
+  // are merged when their files fall in the same duplicate clusters, keeping the strongest.
+  const partial = relations
+    .filter((r) => r.kind !== 'duplicate')
+    .sort((x, y) => y.sharedMs - x.sharedMs || Math.max(y.coverageA, y.coverageB) - Math.max(x.coverageA, x.coverageB));
+  const clusterOf = (f: number) => component.get(f) ?? f;
+  const seen = new Map<string, GroupSpec>();
+  for (const r of partial) {
     const ca = component.get(r.fileA);
     if (ca !== undefined && ca === component.get(r.fileB)) continue;
+    const key = `${r.kind}:${clusterOf(r.fileA)}:${clusterOf(r.fileB)}`;
+    const existing = seen.get(key);
+    if (existing) {
+      const rel = existing.details.relation!;
+      const extra = r.fileA === rel.fileA ? r.fileB : r.fileA;
+      existing.details.alsoIn = [...(existing.details.alsoIn ?? []), extra];
+      continue;
+    }
     const similarity = r.kind === 'contains' ? r.coverageB * 100 : Math.max(r.coverageA, r.coverageB) * 100;
-    groups.push({
+    const g: GroupSpec = {
       strategy: partsStrategy,
       fileIds: [r.fileA, r.fileB],
       similarity: Math.round(similarity * 10) / 10,
@@ -247,7 +261,9 @@ export const groupRelations = (relations: PairRelation[], duplicateStrategy: str
         offsets: { [r.fileA]: 0, [r.fileB]: -r.offsetMs },
         ...(r.mirrored ? { mirrored: true, mirroredFileIds: [r.fileB] } : {}),
       },
-    });
+    };
+    seen.set(key, g);
+    groups.push(g);
   }
   return groups;
 };

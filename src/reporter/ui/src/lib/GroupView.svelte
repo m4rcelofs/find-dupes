@@ -1,7 +1,9 @@
 <script lang="ts">
   import FileCard from './FileCard.svelte';
   import { saveAction } from './api.js';
-  import { playWindow, MAX_CONCURRENT_PLAYBACK } from './playback.js';
+  import { playWindow, MAX_CONCURRENT_PLAYBACK, syncTarget, memberOffsets, startPositions } from './playback.js';
+  import { describeRelation, timelineFor, isMirrored, metricLabel, isPartsGroup } from './relation.js';
+  import { strategyLabel } from './filters.js';
   import type { GroupWithMembers, Decision } from '../../../../types.js';
 
   type Props = {
@@ -12,6 +14,12 @@
   const { group, onDecided }: Props = $props();
 
   const isExact = group.strategy === 'exactHash';
+  // Two files sharing part of their content: neither is a copy of the other, so nothing is
+  // pre-marked for deletion.
+  const isParts = isPartsGroup(group.strategy);
+  const relationText = describeRelation(group);
+  const offsets = memberOffsets(group);
+  const starts = startPositions(group);
 
   // Hide files already committed for deletion in another group — no value reviewing them again.
   const visibleMembers = group.members.filter((m) => m.priorDecision !== 'delete');
@@ -36,7 +44,7 @@
   };
 
   let decisions = $state<Record<string, Decision>>(
-    isExact
+    isExact || isParts
       ? Object.fromEntries(visibleMembers.filter((m) => m.priorDecision === 'keep').map((m) => [String(m.fileId), 'keep' as Decision]))
       : Object.fromEntries(visibleMembers.map((m) => [
           String(m.fileId),
@@ -84,11 +92,17 @@
   // Drive the elements from activeWindow: start what should play (at the timestamp its
   // neighbours are already at), pause what should not. Writes only to the DOM, never to
   // tracked state, so it cannot re-trigger itself.
+  // Copies may start at different points (a clip inside a film, a re-cut with a longer
+  // intro): positions go through each file's offset on the group's shared timeline.
+  const targetFor = (el: HTMLVideoElement, leader: HTMLVideoElement | undefined): number =>
+    leader
+      ? syncTarget(leader.currentTime, offsets.get(videoId(leader)) ?? 0, offsets.get(videoId(el)) ?? 0)
+      : starts.get(videoId(el)) ?? 0;
+
   $effect(() => {
     const active = new Set(activeWindow);
     const els = videoElements();
     const reference = els.find((el) => active.has(videoId(el)) && !el.paused);
-    const referenceTime = reference ? reference.currentTime : 0;
 
     for (const el of els) {
       if (!active.has(videoId(el))) {
@@ -96,7 +110,8 @@
         continue;
       }
       if (!el.paused) continue;
-      if (Math.abs(el.currentTime - referenceTime) > SYNC_TOLERANCE) el.currentTime = referenceTime;
+      const target = targetFor(el, reference);
+      if (Math.abs(el.currentTime - target) > SYNC_TOLERANCE) el.currentTime = target;
       // Rejects on an undecodable file; one bad copy must not stop the others.
       el.play().catch(() => {});
     }
@@ -110,9 +125,9 @@
     const onSeeked = (e: Event) => {
       const el = e.currentTarget as HTMLVideoElement;
       if (!activeWindow.includes(videoId(el))) return;
-      const t = el.currentTime;
       for (const other of els) {
         if (other === el || !activeWindow.includes(videoId(other))) continue;
+        const t = targetFor(other, el);
         if (Math.abs(other.currentTime - t) > SYNC_TOLERANCE) other.currentTime = t;
       }
     };
@@ -186,7 +201,7 @@
 
 <div class="group">
   <div class="group-meta">
-    <span class="strategy">{group.strategy}</span>
+    <span class="strategy" title={group.strategy}>{strategyLabel(group.strategy)}</span>
     <span class="score">{group.similarityScore.toFixed(0)}% similar</span>
     {#if videoOrder.length >= 2}
       <button
@@ -199,16 +214,23 @@
     {/if}
   </div>
 
+  {#if relationText}
+    <p class="relation">{relationText}</p>
+  {/if}
+
   <div class="cards" bind:this={cardsEl}>
     {#each visibleMembers as member (member.fileId)}
       <FileCard
         {member}
         strategy={group.strategy}
         decision={decisions[String(member.fileId)] ?? 'none'}
-        isBest={!isExact && member.fileId === bestMemberId}
-        badgeLabel={isExact ? '' : getBadgeLabel(member)}
+        isBest={!isExact && !isParts && member.fileId === bestMemberId}
+        badgeLabel={isExact || isParts ? '' : getBadgeLabel(member)}
         onKeep={isExact ? () => onKeepExact(member.fileId) : () => setDecision(member.fileId, 'keep')}
         onDelete={() => setDecision(member.fileId, 'delete')}
+        segments={timelineFor(group, member.fileId)}
+        mirrored={isMirrored(group, member.fileId)}
+        metric={metricLabel(group, member.fileId)}
       />
     {/each}
   </div>
@@ -225,7 +247,8 @@
 <style>
   .group { margin-bottom: 2rem; }
   .group-meta { display: flex; gap: 1rem; margin-bottom: 0.75rem; font-size: 0.85rem; opacity: 0.7; }
-  .strategy { font-family: monospace; }
+  .strategy { font-weight: 600; }
+  .relation { margin: -0.25rem 0 0.75rem; font-size: 0.9rem; opacity: 0.85; }
   .play-all { margin-left: auto; padding: 0.2rem 0.6rem; background: transparent; border: 1px solid #555; color: #ccc; border-radius: 4px; font-size: 0.8rem; cursor: pointer; }
   .cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
   .group-actions { display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1rem; }

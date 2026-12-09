@@ -90,3 +90,22 @@ describe('groupRelations', () => {
     expect(parts[0].similarity).toBe(100);
   });
 });
+
+describe('merging partial relations across duplicate copies', () => {
+  const rel = (kind: PairRelation['kind'], fileA: number, fileB: number, sharedMs = 1000): PairRelation => ({
+    kind, fileA, fileB, offsetMs: 0, segments: [seg(0, sharedMs)], coverageA: 0.95, coverageB: 1, sharedMs,
+  });
+
+  it('reports a clip once when it is contained in several copies of the same film', () => {
+    const groups = groupRelations([
+      rel('duplicate', 1, 2), rel('duplicate', 2, 3),
+      rel('contains', 1, 9, 30_000), rel('contains', 2, 9, 31_000), rel('contains', 3, 9, 29_000),
+      rel('contains', 1, 8, 10_000),
+    ], 'videoSequence', 'sharedVideoParts');
+    const parts = groups.filter((g) => g.strategy === 'sharedVideoParts');
+    expect(parts).toHaveLength(2);
+    const clip9 = parts.find((g) => g.fileIds.includes(9))!;
+    expect(clip9.fileIds).toEqual([2, 9]);
+    expect(clip9.details.alsoIn?.sort()).toEqual([1, 3]);
+  });
+});

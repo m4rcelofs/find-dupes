@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createCacheStore } from './cacheStore.js';
+import { createCacheStore, readStoredRoot } from './cacheStore.js';
 import type { FileMetadata, Sequence } from '../types.js';
 import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -336,5 +336,21 @@ describe('group details and member metadata', () => {
     expect(group.details).toEqual({ offsets: { [String(a)]: 1500 } });
     expect(group.members[0].metadata).toEqual({ width: 1920, height: 1080 });
     expect(group.members[0].fingerprint).toBe('h');
+  });
+});
+
+describe('stored root', () => {
+  it('records the scan root so a report can find files from the database alone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fd-root-'));
+    const path = join(dir, 'x.db');
+    const reportOnly = createCacheStore(path, '/elsewhere');
+    reportOnly.close();
+    expect(readStoredRoot(path)).toBeUndefined();
+    const scan = createCacheStore(path, '/Volumes/Media');
+    scan.recordRoot();
+    scan.close();
+    expect(readStoredRoot(path)).toBe('/Volumes/Media');
+    expect(readStoredRoot(join(dir, 'missing.db'))).toBeUndefined();
+    rmSync(dir, { recursive: true, force: true });
   });
 });

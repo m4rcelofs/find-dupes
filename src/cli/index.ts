@@ -1,25 +1,45 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError } from 'commander';
 import { resolve } from 'node:path';
-import { createCacheStore } from '../cache/cacheStore.js';
+import { createCacheStore, readStoredRoot } from '../cache/cacheStore.js';
 import { createExactHashStrategy } from '../strategies/exactHash.js';
 import { createMetadataStrategy } from '../strategies/metadata.js';
 import { createPerceptualImageStrategy } from '../strategies/perceptualImage.js';
 import { createPerceptualVideoStrategy } from '../strategies/perceptualVideo.js';
 import { createAudioFingerprintStrategy } from '../strategies/audioFingerprint.js';
+import { createAudioSequenceStrategy } from '../strategies/audioSequence.js';
+import { createVideoSequenceStrategy } from '../strategies/videoSequence.js';
+import { createVideoQualityStrategy } from '../strategies/videoQuality.js';
+import { createSemanticVideoStrategy } from '../strategies/semanticVideo.js';
+import { cpus } from 'node:os';
 import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
 
+const intIn = (min: number, max: number) => (v: string): number => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw new InvalidArgumentError(`Must be an integer between ${min} and ${max}.`);
+  return n;
+};
+
+const floatIn = (min: number, max: number) => (v: string): number => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw new InvalidArgumentError(`Must be a number between ${min} and ${max}.`);
+  return n;
+};
+
 const program = new Command();
 
 program.name('find-dupes').version('0.1.0');
 
-const ALL_STRATEGIES = ['exact', 'perceptual', 'metadata', 'audio'] as const;
+const ALL_STRATEGIES = ['exact', 'perceptual', 'metadata', 'audio', 'sequence', 'quality', 'semantic'] as const;
+/** What `all` means: everything except `semantic`, which downloads a model and is slow. */
+const DEFAULT_STRATEGIES = ALL_STRATEGIES.filter((s) => s !== 'semantic');
 
 const buildStrategies = (selection: string, program: Command): Strategy[] => {
-  const selected = selection === 'all' ? [...ALL_STRATEGIES] : (selection.split(',') as string[]);
+  // "all" may be combined with extras, e.g. "all,semantic".
+  const selected = selection.split(',').flatMap((s) => (s.trim() === 'all' ? [...DEFAULT_STRATEGIES] : [s.trim()]));
   const unknown = selected.filter((s) => !(ALL_STRATEGIES as readonly string[]).includes(s));
   if (unknown.length > 0) {
     program.error(`Unknown strategy: ${unknown.join(', ')}. Valid: ${ALL_STRATEGIES.join(', ')}`);
@@ -31,14 +51,20 @@ const buildStrategies = (selection: string, program: Command): Strategy[] => {
     strategies.push(createPerceptualImageStrategy());
     strategies.push(createPerceptualVideoStrategy());
   }
-  if (selected.includes('audio')) strategies.push(createAudioFingerprintStrategy());
+  if (selected.includes('audio')) {
+    strategies.push(createAudioFingerprintStrategy());
+    strategies.push(createAudioSequenceStrategy());
+  }
+  if (selected.includes('sequence')) strategies.push(createVideoSequenceStrategy());
+  if (selected.includes('quality')) strategies.push(createVideoQualityStrategy());
+  if (selected.includes('semantic')) strategies.push(createSemanticVideoStrategy());
   return strategies;
 };
 
 program
   .command('scan <root-dir>')
   .description('Fingerprint files and group duplicates')
-  .option('--strategies <list>', 'Comma-separated: exact,perceptual,metadata,audio or "all"', 'all')
+  .option('--strategies <list>', 'Comma-separated: exact,perceptual,metadata,audio,sequence,quality,semantic or "all" (all but semantic; "all,semantic" for everything)', 'all')
   .option('--image-threshold <n>', 'Hamming distance threshold for perceptual images (0-64)', (v) => {
     const n = parseInt(v, 10);
     if (isNaN(n) || n < 0 || n > 64) throw new InvalidArgumentError('Must be an integer between 0 and 64.');
@@ -54,10 +80,22 @@ program
     if (isNaN(n) || n < 0 || n > 7680) throw new InvalidArgumentError('Must be an integer between 0 and 7680.');
     return n;
   }, 500)
+  .option('--sequence-distance <n>', 'Video sequences: frame hash distance counted as the same frame (0-64)', intIn(0, 64), 14)
+  .option('--semantic-distance <n>', 'Semantic sequences: SimHash distance counted as the same scene (0-64)', intIn(0, 64), 10)
+  .option('--audio-error-rate <x>', 'Audio sequences: bit error rate counted as the same audio (0-1)', floatIn(0, 1), 0.35)
+  .option('--common-min-files <n>', 'Files sharing one stretch (intro, credits) before it is ignored as boilerplate', intIn(2, 10_000), 3)
+  .option('--overlap-min <seconds>', 'Shortest partial overlap reported between two files', intIn(1, 100_000), 60)
+  .option('--compare-budget <minutes>', 'Time spent measuring SSIM/VMAF between aligned copies (quality strategy)', intIn(0, 100_000), 60)
+  .option('--no-vmaf', 'Measure SSIM only (faster) when comparing copies')
+  .option('--jobs <n>', 'Files analyzed in parallel', intIn(1, 256), Math.max(2, Math.floor(cpus().length / 2)))
   .option('--db <path>', 'SQLite database path (default: <root-dir>/.find-dupes.db)')
   .option('--force', 'Ignore cached fingerprints and re-run all strategies on every file', false)
   .option('--verbose', 'Print details for each fingerprint error', false)
-  .action(async (rootDir: string, opts: { strategies: string; imageThreshold: number; videoThreshold: number; audioThreshold: number; db?: string; force: boolean; verbose: boolean }) => {
+  .action(async (rootDir: string, opts: {
+    strategies: string; imageThreshold: number; videoThreshold: number; audioThreshold: number; db?: string; force: boolean; verbose: boolean;
+    sequenceDistance: number; semanticDistance: number; audioErrorRate: number; commonMinFiles: number; overlapMin: number;
+    compareBudget: number; vmaf: boolean; jobs: number;
+  }) => {
     const absRoot = resolve(rootDir);
     const dbPath = opts.db ?? `${absRoot}/.find-dupes.db`;
 
@@ -113,7 +151,18 @@ program
     };
 
     try {
-      await runScan({ rootDir: absRoot, store, strategies, thresholds, force: opts.force, onProgress });
+      const quality = strategies.some((s) => s.name === 'videoQuality');
+      await runScan({
+        rootDir: absRoot, store, strategies, thresholds, force: opts.force, onProgress, jobs: opts.jobs,
+        matchTuning: {
+          videoMaxDistance: opts.sequenceDistance,
+          semanticMaxDistance: opts.semanticDistance,
+          audioMaxBitErrorRate: opts.audioErrorRate,
+          commonMinFiles: opts.commonMinFiles,
+          overlapMinSeconds: opts.overlapMin,
+        },
+        compare: quality && opts.compareBudget > 0 ? { vmaf: opts.vmaf, budgetMinutes: opts.compareBudget } : undefined,
+      });
     } finally {
       store.close();
     }
@@ -164,9 +213,11 @@ program
   .option('--force', 'Clear all saved review decisions and start over', false)
   .option('--no-trash-fallback', 'Error out instead of using .find-dupes-trash/ on volumes without a system trash (e.g. NAS shares)')
   .action(async (rootDir: string | undefined, opts: { port: number; db?: string; dryRun: boolean; force: boolean; trashFallback: boolean }) => {
-    const absRoot = rootDir ? resolve(rootDir) : process.cwd();
-    const dbPath = opts.db ?? `${absRoot}/.find-dupes.db`;
-    const store = createCacheStore(resolve(dbPath), absRoot);
+    // Without a root argument, use the root the scan recorded in the database (paths are
+    // stored relative to it), falling back to the current directory for older databases.
+    const dbPath = resolve(opts.db ?? `${rootDir ? resolve(rootDir) : process.cwd()}/.find-dupes.db`);
+    const absRoot = rootDir ? resolve(rootDir) : readStoredRoot(dbPath) ?? process.cwd();
+    const store = createCacheStore(dbPath, absRoot);
     if (opts.force) store.clearReportActions();
     const server = createReportServer({ store, dryRun: opts.dryRun, trashFallback: opts.trashFallback });
     server.listen(opts.port, () => {

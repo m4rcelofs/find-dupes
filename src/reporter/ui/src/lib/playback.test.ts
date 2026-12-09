@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { playWindow } from './playback.js';
+import { playWindow, syncTarget, memberOffsets, startPositions } from './playback.js';
 
 describe('playWindow', () => {
   it('plays every video when a group has fewer than the cap', () => {
@@ -45,5 +45,27 @@ describe('playWindow', () => {
     playWindow(order, deleted);
     expect(order).toEqual([1, 2, 3, 4]);
     expect(deleted).toEqual([2]);
+  });
+});
+
+describe('offset sync', () => {
+  it('maps the leader time onto each member through the shared timeline', () => {
+    expect(syncTarget(30, 0, -10)).toBe(20);
+    expect(syncTarget(30, 5, 0)).toBe(25);
+    expect(syncTarget(2, 0, -10)).toBe(0);
+  });
+
+  it('starts duplicates where every copy has content', () => {
+    const group = { members: [{ fileId: 1 }, { fileId: 2 }], details: { offsets: { 1: 0, 2: -12_000 } } };
+    expect(memberOffsets(group)).toEqual(new Map([[1, 0], [2, -12]]));
+    expect(startPositions(group)).toEqual(new Map([[1, 12], [2, 0]]));
+  });
+
+  it('starts partial matches at their first matched segment', () => {
+    const group = {
+      members: [{ fileId: 1 }, { fileId: 2 }],
+      details: { offsets: { 1: 0, 2: -600_000 }, relation: { fileA: 1, fileB: 2, segments: [{ aStart: 600_000, bStart: 0 }] } },
+    };
+    expect(startPositions(group)).toEqual(new Map([[1, 600], [2, 0]]));
   });
 });
