@@ -184,10 +184,47 @@ program
       // line and leave the rest (the progress bar) showing below it.
       process.once('exit', () => { clearLines(); showCursor(); });
     }
-    // Ctrl-C: Node's default exits without running 'exit' handlers, so handle it, running
-    // every cleanup (--stage registers one) before exiting.
+    // What the scan has got through, for the summary printed if it is interrupted.
+    const tally = {
+      folder: undefined as { files: number; bytes: number } | undefined,
+      planned: undefined as { files: number; bytes: number } | undefined,
+      analysed: { files: 0, bytes: 0 },
+      grouping: false,
+      done: false,
+    };
+    /** The stats lines, then how much was left, for a scan stopped with Ctrl-C. */
+    const printInterrupted = () => {
+      if (tally.done) return;
+      clearInterval(ticker);
+      clearLines();
+      const { folder, planned, analysed } = tally;
+      if (planned) {
+        const elapsed = Date.now() - startedAt;
+        const rate = formatRate(analysed.bytes, elapsed);
+        const total = folder ? ` Folder total: ${folder.files} file(s), ${formatBytes(folder.bytes)}.` : '';
+        console.log(`Scanned ${analysed.files} file(s), ${formatBytes(analysed.bytes)} in ${formatElapsed(elapsed)}${rate ? `, ${rate}` : ''}.${total}`);
+      }
+      try {
+        // `stager` is declared further down: Ctrl-C before that line throws here.
+        if (stager) {
+          const { copiedBytes, copyingMs } = stager.stats();
+          if (copiedBytes > 0) console.log(`Copied ${formatBytes(copiedBytes)} from the share at ${copyRate()} (${formatElapsed(copyingMs)} spent copying).`);
+        }
+      } catch { /* not staging yet */ }
+      if (tally.grouping) {
+        console.log('Interrupted while grouping: every file was scanned, run the scan again to group them.');
+      } else if (planned) {
+        const files = planned.files - analysed.files;
+        console.log(`Interrupted - ${files} file(s) (${formatBytes(Math.max(0, planned.bytes - analysed.bytes))}) left.`);
+      } else {
+        console.log('Interrupted before scanning started.');
+      }
+    };
+    // Ctrl-C: Node's default exits without running 'exit' handlers, so handle it, printing
+    // the summary and running every cleanup (--stage registers one) before exiting.
     const onInterrupt: Array<() => void> = [];
     process.once('SIGINT', () => {
+      try { printInterrupted(); } catch { /* exiting anyway */ }
       for (const cleanup of onInterrupt) {
         try { cleanup(); } catch { /* exiting anyway */ }
       }
@@ -212,9 +249,14 @@ program
           const speeds = stager ? `${copyRate() || '–'} (copy) · ${scan}` : scan;
           return [speeds, ...(isTTY ? barLines() : []), `[${current}/${total}] ${path}`];
         });
+      } else if (event.type === 'analysed') {
+        tally.analysed = { files: event.files, bytes: event.bytes };
+        doneBytes = event.bytes;
       } else if (event.type === 'planned') {
+        tally.planned = { files: event.files, bytes: event.bytes };
         if (event.files > 0) plan = { bytes: event.bytes, at: Date.now() };
       } else if (event.type === 'grouping') {
+        tally.grouping = true;
         plan = undefined; // every file is done: the bar goes
         const label = event.strategy ? (GROUPING_LABELS[event.strategy] ?? event.strategy) : '';
         writeLine(event.strategy && event.total
@@ -232,6 +274,7 @@ program
         else if (event.stage === 'compared') writeLine(`Compared quality (pairs): ${compareCounts(event)}, ${event.relations ?? 0} skipped`);
         else writeLine(`${what}: ${event.relations} relation(s) found`);
       } else if (event.type === 'walked') {
+        tally.folder = { files: event.files, bytes: event.bytes };
         clearLines();
         printVolume(event.bytes);
       } else if (event.type === 'preparing') {
@@ -255,6 +298,7 @@ program
           if (status) render();
         }
       } else {
+        tally.done = true;
         clearInterval(ticker);
         clearLines();
         const dupeWord = event.fileCount === 1 ? 'file' : 'files';

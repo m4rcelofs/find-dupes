@@ -133,6 +133,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
   let skipped = 0;
   let errors = 0;
   let scannedBytes = 0;
+  let analysedFiles = 0;
 
   const reportError = (path: string, strategy: string, err: unknown) => {
     errors++;
@@ -242,6 +243,7 @@ export const runScan = async ({ rootDir, store, strategies, thresholds, force = 
     }
     await runStrategies(walkedFile, fileId, toRun, copy);
     scannedBytes += walkedFile.size;
+    onProgress({ type: 'analysed', files: ++analysedFiles, bytes: scannedBytes });
   };
 
   await runPool(liveFiles, Math.max(1, jobs), processFile);
