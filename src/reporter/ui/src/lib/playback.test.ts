@@ -6,16 +6,16 @@ describe('playWindow', () => {
     expect(playWindow([1, 2], [])).toEqual([1, 2]);
   });
 
-  it('caps concurrent playback at three, in display order', () => {
-    expect(playWindow([1, 2, 3, 4, 5], [])).toEqual([1, 2, 3]);
+  it('caps concurrent playback at five, in display order', () => {
+    expect(playWindow([1, 2, 3, 4, 5, 6, 7], [])).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('pulls in the next copy when one in the window is marked for deletion', () => {
-    expect(playWindow([1, 2, 3, 4, 5], [2])).toEqual([1, 3, 4]);
+    expect(playWindow([1, 2, 3, 4, 5, 6, 7], [2])).toEqual([1, 3, 4, 5, 6]);
   });
 
   it('keeps pulling copies in as more are marked for deletion', () => {
-    expect(playWindow([1, 2, 3, 4, 5], [2, 1])).toEqual([3, 4, 5]);
+    expect(playWindow([1, 2, 3, 4, 5, 6, 7], [2, 1])).toEqual([3, 4, 5, 6, 7]);
   });
 
   it('plays nothing when every copy is marked for deletion', () => {
@@ -23,7 +23,7 @@ describe('playWindow', () => {
   });
 
   it('ignores deletions for files outside the group', () => {
-    expect(playWindow([1, 2, 3, 4], [99])).toEqual([1, 2, 3]);
+    expect(playWindow([1, 2, 3, 4, 5, 6], [99])).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('plays nothing for an empty group', () => {

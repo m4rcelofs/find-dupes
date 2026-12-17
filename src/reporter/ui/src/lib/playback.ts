@@ -1,5 +1,5 @@
 /** How many videos may play at once. More than a handful stalls the tab on a network share. */
-export const MAX_CONCURRENT_PLAYBACK = 3;
+export const MAX_CONCURRENT_PLAYBACK = 5;
 
 /**
  * Picks which of a group's videos should be playing.
