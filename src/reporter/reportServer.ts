@@ -102,7 +102,7 @@ export const createReportServer = ({
   });
 
   app.get('/api/pending-count', (_req, res) => {
-    res.json(store.getPendingDeleteSummary());
+    res.json({ ...store.getPendingDeleteSummary(), trashed: store.getTrashedSummary() });
   });
 
   app.post('/api/commit', async (_req, res) => {

@@ -134,7 +134,7 @@ describe('GET /api/pending-count', () => {
     const { groupId, id1, id2 } = seedGroup();
     store.saveReportAction(groupId, { [String(id1)]: 'keep', [String(id2)]: 'delete' });
     const res = await request(app).get('/api/pending-count');
-    expect(res.body).toEqual({ count: 1, bytes: 800 });
+    expect(res.body).toEqual({ count: 1, bytes: 800, trashed: { count: 0, bytes: 0 } });
   });
 });
 

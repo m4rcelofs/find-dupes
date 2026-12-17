@@ -154,6 +154,22 @@ describe('relative path storage (rootDir)', () => {
     expect(s.getFileByPath(abs)!.deleted).toBe(true);
   });
 
+  it('counts files moved to the trash until they come back to disk', () => {
+    const s = createCacheStore(':memory:', root);
+    s.upsertFile({ path: `${root}/a.jpg`, size: 300, mtime: 1, mimeType: 'image/jpeg' });
+    s.upsertFile({ path: `${root}/b.jpg`, size: 700, mtime: 1, mimeType: 'image/jpeg' });
+    s.upsertFile({ path: `${root}/gone.jpg`, size: 50, mtime: 1, mimeType: 'image/jpeg' });
+    s.markDeletedExcept(new Set([`${root}/a.jpg`, `${root}/b.jpg`])); // vanished, not trashed
+    expect(s.getTrashedSummary()).toEqual({ count: 0, bytes: 0 });
+
+    s.markFileDeletedByPath(`${root}/a.jpg`);
+    s.markFileDeletedByPath(`${root}/b.jpg`);
+    expect(s.getTrashedSummary()).toEqual({ count: 2, bytes: 1000 });
+
+    s.upsertFile({ path: `${root}/a.jpg`, size: 300, mtime: 1, mimeType: 'image/jpeg' }); // restored
+    expect(s.getTrashedSummary()).toEqual({ count: 1, bytes: 700 });
+  });
+
   it('getFileById returns absolute path', () => {
     const s = createCacheStore(':memory:', root);
     const abs = `${root}/img.jpg`;

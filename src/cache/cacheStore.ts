@@ -82,6 +82,8 @@ const MIGRATIONS = `
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   { table: 'strategy_results', column: 'version', ddl: 'INTEGER NOT NULL DEFAULT 1' },
   { table: 'match_groups', column: 'details_json', ddl: "TEXT NOT NULL DEFAULT '{}'" },
+  // When Commit moved the file to the trash; NULL for files that are on disk or merely gone.
+  { table: 'files', column: 'trashed_at', ddl: 'INTEGER' },
 ];
 
 const toBlob = (a: Uint32Array | Uint8Array): Buffer => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
@@ -152,7 +154,8 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
         size = excluded.size,
         mtime = excluded.mtime,
         scanned_at = excluded.scanned_at,
-        deleted = 0
+        deleted = 0,
+        trashed_at = NULL -- back on disk: restored from the trash, or a new file at that path
       RETURNING id
     `).get({ ...file, path: toRel(file.path), scannedAt: now() }) as { id: number };
     return row.id;
@@ -529,7 +532,14 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
 
   /** Marks a file as deleted by path. Called after successfully moving it to the system trash. */
   const markFileDeletedByPath = (path: string): void => {
-    db.prepare('UPDATE files SET deleted = 1 WHERE path = ?').run(toRel(path));
+    db.prepare('UPDATE files SET deleted = 1, trashed_at = ? WHERE path = ?').run(now(), toRel(path));
+  };
+
+  /** Files Commit has moved to the trash and their total size, as recorded at scan time. */
+  const getTrashedSummary = (): { count: number; bytes: number } => {
+    const row = db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM files WHERE trashed_at IS NOT NULL')
+      .get() as { count: number; bytes: number };
+    return { count: row.count, bytes: row.bytes };
   };
 
   /** Deletes all saved review decisions, returning every group to the undecided queue. */
@@ -630,7 +640,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
     upsertSequence, getSequence, iterateSequences, getPairMetrics, getAllPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
-    getGroupsWithMembers, saveReportAction, getPendingDeletes, getPendingDeleteSummary, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, transaction, countGroups, close,
+    getGroupsWithMembers, saveReportAction, getPendingDeletes, getPendingDeleteSummary, getTrashedSummary, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, transaction, countGroups, close,
     dbPath,
   };
 };

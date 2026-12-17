@@ -62,8 +62,13 @@ export const cleanupExact = async (): Promise<{ groups: number; files: number; b
   return res.json();
 };
 
-/** Files marked for deletion and their estimated total size (sizes recorded at scan time). */
-export const fetchPendingCount = async (): Promise<{ count: number; bytes: number }> => {
+export type FileTally = { count: number; bytes: number };
+
+/**
+ * Files marked for deletion and their total size, plus the files Commit has already moved
+ * to the trash (sizes recorded at scan time).
+ */
+export const fetchPendingCount = async (): Promise<FileTally & { trashed: FileTally }> => {
   const res = await fetch('/api/pending-count');
   if (!res.ok) throw new Error('Failed to fetch pending count');
   return res.json();
