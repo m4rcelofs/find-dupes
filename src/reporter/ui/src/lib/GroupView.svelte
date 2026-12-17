@@ -155,6 +155,10 @@
   const decide = async (action: Action, d: Record<string, Decision>) => {
     if (saving) return;
     saving = action;
+    // Stop playback before the group goes: the set started with Play All, and any copy
+    // the user started from its own controls.
+    playing = false;
+    for (const el of videoElements()) if (!el.paused) el.pause();
     try {
       await saveAction(group.id, d);
     } catch (e) {
