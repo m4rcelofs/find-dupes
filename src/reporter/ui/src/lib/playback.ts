@@ -32,10 +32,14 @@ export const syncTarget = (leaderTime: number, leaderOffset: number, memberOffse
   Math.max(0, leaderTime - leaderOffset + memberOffset);
 
 type OffsetGroup = {
-  members: ReadonlyArray<{ fileId: number }>;
+  members: ReadonlyArray<{ fileId: number; metadata?: { duration?: number } }>;
   details?: {
     offsets?: Record<string, number>;
-    relation?: { fileA: number; fileB: number; segments: ReadonlyArray<{ aStart: number; bStart: number }> };
+    relation?: {
+      fileA: number;
+      fileB: number;
+      segments: ReadonlyArray<{ aStart: number; aEnd?: number; bStart: number; bEnd?: number }>;
+    };
   };
 };
 
@@ -43,20 +47,41 @@ type OffsetGroup = {
 export const memberOffsets = (group: OffsetGroup): Map<number, number> =>
   new Map(group.members.map((m) => [m.fileId, (group.details?.offsets?.[String(m.fileId)] ?? 0) / 1000]));
 
+/** Play All starts this far into the shared content, picked at random: past most intros, short of the credits. */
+export const START_RANGE: readonly [number, number] = [0.25, 0.75];
+
+/** A fraction of the way through, drawn uniformly from START_RANGE. */
+const pickFraction = (random: () => number): number =>
+  START_RANGE[0] + random() * (START_RANGE[1] - START_RANGE[0]);
+
 /**
- * Where each member starts when Play All begins: at the first matched segment for partial
- * matches, or at the earliest moment every copy has content for aligned duplicates.
+ * Where each member starts when Play All begins, in seconds: a random point in the middle
+ * of the content the copies share, so intros don't eat the comparison. The point is one
+ * moment on the shared timeline, so every copy starts on the same scene.
+ *
+ * Partial matches start inside their longest matched segment. Aligned duplicates start
+ * between the first moment every copy has content and the last. Without durations (or
+ * segment ends) there is no middle to aim for, and they start at the beginning of the
+ * shared content.
  */
-export const startPositions = (group: OffsetGroup): Map<number, number> => {
+export const startPositions = (group: OffsetGroup, random: () => number = Math.random): Map<number, number> => {
   const offsets = memberOffsets(group);
   const rel = group.details?.relation;
   if (rel && rel.segments.length) {
-    const first = rel.segments[0];
+    const length = (seg: typeof rel.segments[number]) => (seg.aEnd ?? seg.aStart) - seg.aStart;
+    const seg = rel.segments.reduce((best, s) => (length(s) > length(best) ? s : best));
+    const f = seg.aEnd !== undefined && seg.bEnd !== undefined ? pickFraction(random) : 0;
+    const a = seg.aStart + f * ((seg.aEnd ?? seg.aStart) - seg.aStart);
+    const b = seg.bStart + f * ((seg.bEnd ?? seg.bStart) - seg.bStart);
     return new Map(group.members.map((m) => [
       m.fileId,
-      m.fileId === rel.fileA ? first.aStart / 1000 : m.fileId === rel.fileB ? first.bStart / 1000 : 0,
+      m.fileId === rel.fileA ? a / 1000 : m.fileId === rel.fileB ? b / 1000 : 0,
     ]));
   }
-  const shared = Math.max(0, ...[...offsets.values()].map((o) => -o));
-  return new Map([...offsets].map(([id, o]) => [id, shared + o]));
+  // Time in file = shared time + offset, so a copy has content from -offset to duration - offset.
+  const sharedStart = Math.max(0, ...[...offsets.values()].map((o) => -o));
+  const ends = group.members.map((m) => (m.metadata?.duration ?? NaN) - (offsets.get(m.fileId) ?? 0));
+  const sharedEnd = ends.every(Number.isFinite) && ends.length ? Math.min(...ends) : sharedStart;
+  const start = sharedEnd > sharedStart ? sharedStart + pickFraction(random) * (sharedEnd - sharedStart) : sharedStart;
+  return new Map([...offsets].map(([id, o]) => [id, start + o]));
 };
