@@ -45,6 +45,7 @@
   );
 
   const setDecision = (fileId: number, d: Decision) => {
+    if (saving) return; // the decision is already on its way to the server
     decisions = { ...decisions, [String(fileId)]: d };
     // Only the user's own Delete click retires a video from the play window. The defaults
     // above pre-mark every copy but the best one, which is a recommendation, not a
@@ -146,29 +147,31 @@
 
   const hasDecisions = $derived(Object.keys(decisions).length > 0);
 
-  // One decision per group: this view stays on screen until the next group arrives, and a
-  // second Enter in that moment must not save again.
-  let saving = false;
-  const decide = async (d: Record<string, Decision>) => {
+  // One decision per group: this view stays on screen until the next group arrives, so
+  // every action is locked from the first click until then. `saving` names the action
+  // that was pressed, so its button can say it is working.
+  type Action = 'confirm' | 'skip' | 'keep-all' | `keep-${number}`;
+  let saving = $state<Action | null>(null);
+  const decide = async (action: Action, d: Record<string, Decision>) => {
     if (saving) return;
-    saving = true;
+    saving = action;
     try {
       await saveAction(group.id, d);
     } catch (e) {
-      saving = false;
+      saving = null;
       throw e;
     }
     onDecided();
   };
 
-  const onSubmit = () => decide(decisions);
+  const onSubmit = () => decide('confirm', decisions);
 
-  const onSkip = () => decide(Object.fromEntries(visibleMembers.map((m) => [String(m.fileId), 'skip' as Decision])));
+  const onSkip = () => decide('skip', Object.fromEntries(visibleMembers.map((m) => [String(m.fileId), 'skip' as Decision])));
 
-  const onKeepAll = () => decide(Object.fromEntries(visibleMembers.map((m) => [String(m.fileId), 'keep' as Decision])));
+  const onKeepAll = () => decide('keep-all', Object.fromEntries(visibleMembers.map((m) => [String(m.fileId), 'keep' as Decision])));
 
   // For exact matches: clicking Keep on one file auto-marks the rest as delete and submits immediately.
-  const onKeepExact = (fileId: number) => decide(Object.fromEntries(
+  const onKeepExact = (fileId: number) => decide(`keep-${fileId}`, Object.fromEntries(
     visibleMembers.map((m) => [String(m.fileId), (m.fileId === fileId ? 'keep' : 'delete') as Decision]),
   ));
 
@@ -232,6 +235,8 @@
         onKeep={keepFor(member.fileId)}
         keepKey={sideKeys[i]}
         onDelete={() => setDecision(member.fileId, 'delete')}
+        disabled={saving !== null}
+        keepSaving={saving === `keep-${member.fileId}`}
         segments={timelineFor(group, member.fileId)}
         mirrored={isMirrored(group, member.fileId)}
         metric={metricLabel(group, member.fileId)}
@@ -240,10 +245,16 @@
   </div>
 
   <div class="group-actions">
-    <button class="skip" onclick={onSkip}>Skip (s)</button>
-    <button class="keep-all" onclick={onKeepAll}>Keep All (k)</button>
+    <button class="skip" disabled={saving !== null} onclick={onSkip}>
+      {#if saving === 'skip'}<span class="spinner"></span> Skipping…{:else}Skip (s){/if}
+    </button>
+    <button class="keep-all" disabled={saving !== null} onclick={onKeepAll}>
+      {#if saving === 'keep-all'}<span class="spinner"></span> Saving…{:else}Keep All (k){/if}
+    </button>
     <!-- Exact groups too: Keep there saves at once, but a Delete click needs confirming. -->
-    <button class="confirm" disabled={!hasDecisions} onclick={onSubmit}>Confirm (Enter)</button>
+    <button class="confirm" disabled={!hasDecisions || saving !== null} onclick={onSubmit}>
+      {#if saving === 'confirm'}<span class="spinner"></span> Saving…{:else}Confirm (Enter){/if}
+    </button>
   </div>
 </div>
 
@@ -258,5 +269,8 @@
   .skip { padding: 0.5rem 1.25rem; background: transparent; border: 1px solid #555; color: #aaa; border-radius: 4px; cursor: pointer; }
   .keep-all { padding: 0.5rem 1.25rem; background: transparent; border: 1px solid #2a6; color: #2a6; border-radius: 4px; cursor: pointer; }
   .confirm { padding: 0.5rem 1.25rem; background: #2469e1; color: white; border: none; border-radius: 4px; cursor: pointer; }
-  .confirm:disabled { opacity: 0.4; cursor: not-allowed; }
+  .group-actions button { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .group-actions button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .spinner { width: 0.8em; height: 0.8em; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>

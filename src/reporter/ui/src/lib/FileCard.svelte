@@ -19,9 +19,13 @@
     mirrored?: boolean;
     /** Measured quality against the group's best copy. */
     metric?: string | null;
+    /** The group's decision is being saved: Keep and Delete are locked. */
+    disabled?: boolean;
+    /** This card's Keep is the action being saved (exact groups save on Keep). */
+    keepSaving?: boolean;
   };
 
-  const { member, decision, onKeep, keepKey, onDelete, isBest, badgeLabel, strategy, segments = [], mirrored = false, metric = null }: Props = $props();
+  const { member, decision, onKeep, keepKey, onDelete, isBest, badgeLabel, strategy, segments = [], mirrored = false, metric = null, disabled = false, keepSaving = false }: Props = $props();
 
   const hashLabel: Record<string, string> = {
     exactHash: 'SHA-256',
@@ -135,8 +139,10 @@
   </div>
 
   <div class="actions">
-    <button class="keep-btn" class:active={decision === 'keep'} onclick={onKeep}>Keep{keepKey ? ` (${keepKey})` : ''}</button>
-    <button class="del-btn" class:active={decision === 'delete'} onclick={onDelete}>Delete</button>
+    <button class="keep-btn" class:active={decision === 'keep'} {disabled} onclick={onKeep}>
+      {keepSaving ? 'Saving…' : `Keep${keepKey ? ` (${keepKey})` : ''}`}
+    </button>
+    <button class="del-btn" class:active={decision === 'delete'} {disabled} onclick={onDelete}>Delete</button>
   </div>
 </div>
 
@@ -186,4 +192,5 @@
   .keep-btn, .del-btn { flex: 1; padding: 0.4rem; border: 1px solid #444; background: transparent; color: #ccc; border-radius: 4px; cursor: pointer; }
   .keep-btn.active { background: #2a6; border-color: #2a6; color: white; }
   .del-btn.active { background: #e53; border-color: #e53; color: white; }
+  .keep-btn:disabled, .del-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>
