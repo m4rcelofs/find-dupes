@@ -98,7 +98,8 @@ program
   .option('--compare-budget <minutes>', 'Time spent measuring SSIM/VMAF between aligned copies (quality strategy)', intIn(0, 100_000), 60)
   .option('--no-vmaf', 'Measure SSIM only (faster) when comparing copies')
   .option('--jobs <n>', 'Files analyzed in parallel', intIn(1, 256), Math.max(2, Math.floor(cpus().length / 2)))
-  .option('--stage', 'Copy each file from a network share to a local folder once, and analyse the copy', false)
+  .option('--stage', 'Copy each file from a network share to a local folder once, and analyse the copy (default on a network share)')
+  .option('--no-stage', 'Read files in place, even on a network share')
   .option('--stage-dir <path>', 'Where --stage puts its copies (a find-dupes-staging-* folder inside it, removed afterwards)', join(tmpdir(), 'find-dupes'))
   .option('--stage-max <GB>', 'Most data --stage keeps copied at once; bigger files are read in place', floatIn(0.1, 100_000), 20)
   .option('--db <path>', 'SQLite database path (default: <root-dir>/.find-dupes.db)')
@@ -107,7 +108,7 @@ program
   .action(async (rootDir: string, opts: {
     strategies: string; imageThreshold: number; videoThreshold: number; db?: string; force: boolean; verbose: boolean;
     sequenceDistance: number; semanticDistance: number; audioErrorRate: number; commonMinFiles: number; overlapMin: number;
-    compareBudget: number; vmaf: boolean; jobs: number; stage: boolean; stageDir: string; stageMax: number;
+    compareBudget: number; vmaf: boolean; jobs: number; stage?: boolean; stageDir: string; stageMax: number;
   }) => {
     const absRoot = resolve(rootDir);
     const dbPath = opts.db ?? `${absRoot}/.find-dupes.db`;
@@ -326,35 +327,41 @@ program
 
     const volume = await describeVolume(absRoot);
 
-    // --stage: copy each file locally once. Pointless on a local disk; when the volume type
-    // is unknown, trust the flag. What it does is reported with the volume, once the folder
+    // --stage: copy each file locally once. On by default on a network share, off elsewhere;
+    // --stage / --no-stage override. Pointless on a local disk; when the volume type is
+    // unknown, trust the flag. What it does is reported with the volume, once the folder
     // has been listed and its size is known.
+    const autoStage = opts.stage === undefined && !!volume?.network;
     let stager: Stager | undefined;
     let stageNote = '';
     if (opts.stage && volume && !volume.network) {
       stageNote = `--stage ignored: ${absRoot} is on a local disk.`;
-    } else if (opts.stage) {
+    } else if (opts.stage || autoStage) {
       const stageDir = resolve(opts.stageDir);
       mkdirSync(stageDir, { recursive: true });
       // Keep 2 GB free on the staging disk whatever the budget says.
       const { bavail, bsize } = statfsSync(stageDir);
       const maxBytes = Math.min(opts.stageMax * 1e9, Number(bavail) * Number(bsize) - 2e9);
-      if (maxBytes <= 0) {
+      if (maxBytes <= 0 && !autoStage) {
         program.error(`Not enough free space in ${stageDir} for --stage.`);
       }
-      stager = await createStager({ dir: stageDir, maxBytes });
-      // Ctrl-C skips the finally below: remove the copies on the way out.
-      const s = stager;
-      onInterrupt.push(() => s.closeSync());
-      stageNote = `Stage dir (up to ${formatBytes(maxBytes)}): ${stager.sessionDir}`;
+      if (maxBytes <= 0) {
+        stageNote = `Not staging: not enough free space in ${stageDir}; reading files in place.`;
+      } else {
+        stager = await createStager({ dir: stageDir, maxBytes });
+        // Ctrl-C skips the finally below: remove the copies on the way out.
+        const s = stager;
+        onInterrupt.push(() => s.closeSync());
+        const why = autoStage ? ' (on by default for a network share; --no-stage reads in place)' : '';
+        stageNote = `Stage dir (up to ${formatBytes(maxBytes)}): ${stager.sessionDir}${why}`;
+      }
     }
 
     /** "Scanning a network share (smbfs, //nas/Movies, 1.2 TB)." and what --stage does there. */
     printVolume = (bytes: number) => {
       const size = formatBytes(bytes);
       if (volume?.network) {
-        const tip = opts.stage ? '' : ' Add --stage to copy each file locally once instead of reading it several times over the network.';
-        console.log(`Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}, ${size}).${tip}`);
+        console.log(`Scanning a network share (${volume.type}${volume.source ? `, ${volume.source}` : ''}, ${size}).`);
       } else if (volume) {
         console.log(`Scanning a local folder (${volume.type}, ${size}).`);
       } else {
