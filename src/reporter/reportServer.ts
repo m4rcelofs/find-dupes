@@ -1,5 +1,5 @@
 import express, { type Express } from 'express';
-import { safeTrash, FALLBACK_TRASH_DIR } from './safeTrash.js';
+import { safeTrash, FALLBACK_TRASH_DIR, fallbackTrashSummary } from './safeTrash.js';
 import { existsSync } from 'node:fs';
 import { join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,8 @@ type ReportServerOptions = {
   trashFallback?: boolean;
   /** Override the system trash call. Test seam. */
   trashImpl?: (path: string) => Promise<unknown>;
+  /** The scan root: its volume's `.find-dupes-trash/` is what the header counts as in the trash. */
+  trashRoot?: string;
 };
 
 /**
@@ -52,7 +54,12 @@ export const createReportServer = ({
   dryRun,
   trashFallback = true,
   trashImpl,
+  trashRoot,
 }: ReportServerOptions): Express => {
+  // Read from the folder at startup and after each commit, not tracked file by file.
+  const countTrash = () => (trashRoot ? fallbackTrashSummary(trashRoot) : { count: 0, bytes: 0 });
+  let trashed = countTrash();
+
   const app = express();
   app.use(express.json());
 
@@ -102,7 +109,7 @@ export const createReportServer = ({
   });
 
   app.get('/api/pending-count', (_req, res) => {
-    res.json({ ...store.getPendingDeleteSummary(), trashed: store.getTrashedSummary() });
+    res.json({ ...store.getPendingDeleteSummary(), trashed });
   });
 
   app.post('/api/commit', async (_req, res) => {
@@ -127,6 +134,7 @@ export const createReportServer = ({
       }
     }
     queue.reset();
+    trashed = countTrash();
     res.json({ dryRun: false, deleted, fallback, fallbackDir: FALLBACK_TRASH_DIR, errors });
   });
 

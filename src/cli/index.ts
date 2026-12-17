@@ -15,7 +15,6 @@ import { mkdirSync, statfsSync } from 'node:fs';
 import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
 import { createReportServer } from '../reporter/reportServer.js';
-import { fallbackTrashOriginals } from '../reporter/safeTrash.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
 import { formatBytes, formatRate, formatElapsed, formatBar, quotePath } from './format.js';
 import { drawFrame } from './statusArea.js';
@@ -445,12 +444,7 @@ program
     const absRoot = rootDir ? resolve(rootDir) : readStoredRoot(dbPath) ?? process.cwd();
     const store = createCacheStore(dbPath, absRoot);
     if (opts.force) store.clearReportActions();
-    // Count what an earlier Commit left in the volume's .find-dupes-trash/ as trashed: files
-    // moved there before the database recorded trashing, or by another run.
-    try {
-      store.markTrashed(fallbackTrashOriginals(absRoot));
-    } catch { /* root unreadable: the server reports that on its own */ }
-    const server = createReportServer({ store, dryRun: opts.dryRun, trashFallback: opts.trashFallback });
+    const server = createReportServer({ store, dryRun: opts.dryRun, trashFallback: opts.trashFallback, trashRoot: absRoot });
     server.listen(opts.port, () => {
       console.log(`Report server running at http://localhost:${opts.port}`);
       console.log('Open your browser to review duplicates.');

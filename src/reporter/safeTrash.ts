@@ -67,24 +67,28 @@ export const moveToFallbackTrash = (filePath: string, volumeRoot: string): strin
 };
 
 /**
- * Where the files now in `<volume of root>/.find-dupes-trash/` used to live, as absolute
- * paths: the inverse of moveToFallbackTrash. Empty when the volume has no such folder.
- * A copy renamed `-1`, `-2`, … to dodge a name clash maps to that renamed path.
+ * How many files sit in `<volume of root>/.find-dupes-trash/` and their total size, read from
+ * disk. Zeros when the volume has no such folder. Files sent to the system trash instead are
+ * not counted: they mix with everything else there.
  */
-export const fallbackTrashOriginals = (root: string, volumeRoot = findVolumeRoot(root)): string[] => {
-  const trashDir = join(volumeRoot, FALLBACK_TRASH_DIR);
-  const originals: string[] = [];
+export const fallbackTrashSummary = (root: string, volumeRoot?: string): { count: number; bytes: number } => {
+  let count = 0;
+  let bytes = 0;
   const walk = (dir: string) => {
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name !== '.DS_Store') originals.push(join(volumeRoot, relative(trashDir, full)));
+      else if (entry.isFile() && entry.name !== '.DS_Store') {
+        try { bytes += statSync(full).size; count++; } catch { /* removed mid-walk */ }
+      }
     }
   };
-  walk(trashDir);
-  return originals;
+  try {
+    walk(join(volumeRoot ?? findVolumeRoot(root), FALLBACK_TRASH_DIR));
+  } catch { /* root unreadable */ }
+  return { count, bytes };
 };
 
 /**

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findVolumeRoot, moveToFallbackTrash, safeTrash, fallbackTrashOriginals, FALLBACK_TRASH_DIR } from './safeTrash.js';
+import { findVolumeRoot, moveToFallbackTrash, safeTrash, fallbackTrashSummary, FALLBACK_TRASH_DIR } from './safeTrash.js';
 
 let volume: string;
 
@@ -52,16 +52,16 @@ describe('moveToFallbackTrash', () => {
   });
 });
 
-describe('fallbackTrashOriginals', () => {
-  it('maps every file in the trash dir back to where it was moved from', () => {
-    moveToFallbackTrash(seedFile('photos/2024/a.jpg'), volume);
-    moveToFallbackTrash(seedFile('b.mp4'), volume);
+describe('fallbackTrashSummary', () => {
+  it('counts the files in the trash dir and their size', () => {
+    moveToFallbackTrash(seedFile('photos/2024/a.jpg', 'abc'), volume);
+    moveToFallbackTrash(seedFile('b.mp4', 'defgh'), volume);
     seedFile(`${FALLBACK_TRASH_DIR}/.DS_Store`);
-    expect(fallbackTrashOriginals(volume, volume).sort()).toEqual([join(volume, 'b.mp4'), join(volume, 'photos/2024/a.jpg')]);
+    expect(fallbackTrashSummary(volume, volume)).toEqual({ count: 2, bytes: 8 });
   });
 
-  it('is empty when the volume has no trash dir', () => {
-    expect(fallbackTrashOriginals(volume, volume)).toEqual([]);
+  it('is zero when the volume has no trash dir', () => {
+    expect(fallbackTrashSummary(volume, volume)).toEqual({ count: 0, bytes: 0 });
   });
 });
 

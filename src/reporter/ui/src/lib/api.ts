@@ -65,8 +65,8 @@ export const cleanupExact = async (): Promise<{ groups: number; files: number; b
 export type FileTally = { count: number; bytes: number };
 
 /**
- * Files marked for deletion and their total size, plus the files Commit has already moved
- * to the trash (sizes recorded at scan time).
+ * Files marked for deletion and their total size (as recorded at scan time), plus what sits
+ * in the volume's .find-dupes-trash/ folder (read from disk at startup and after each commit).
  */
 export const fetchPendingCount = async (): Promise<FileTally & { trashed: FileTally }> => {
   const res = await fetch('/api/pending-count');
