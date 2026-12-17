@@ -14,7 +14,7 @@ import { cpus, tmpdir } from 'node:os';
 import { mkdirSync, statfsSync } from 'node:fs';
 import { runScan } from '../scanner/scanner.js';
 import { walkDirectory } from '../scanner/fileWalker.js';
-import { createReportServer } from '../reporter/reportServer.js';
+import { createReportServer, createMediaServer } from '../reporter/reportServer.js';
 import type { Strategy, ScanProgressEvent } from '../types.js';
 import { formatBytes, formatRate, formatElapsed, formatBar, quotePath } from './format.js';
 import { drawFrame } from './statusArea.js';
@@ -425,26 +425,34 @@ program
     }
   });
 
+const parsePort = (v: string): number => {
+  const n = parseInt(v, 10);
+  if (isNaN(n) || n < 1 || n > 65535) throw new InvalidArgumentError('Must be an integer between 1 and 65535.');
+  return n;
+};
+
 program
   .command('report [root-dir]')
   .description('Launch web UI to review and delete duplicates')
-  .option('--port <n>', 'Port to listen on', (v) => {
-    const n = parseInt(v, 10);
-    if (isNaN(n) || n < 1 || n > 65535) throw new InvalidArgumentError('Must be an integer between 1 and 65535.');
-    return n;
-  }, 3000)
+  .option('--port <n>', 'Port to listen on', parsePort, 3000)
+  .option('--media-port <n>', 'Port that streams pictures and videos to the page (default: --port + 1)', parsePort)
   .option('--db <path>', 'SQLite database path (default: <root-dir>/.find-dupes.db)')
   .option('--dry-run', 'Log files that would be trashed without moving them', false)
   .option('--force', 'Clear all saved review decisions and start over', false)
   .option('--no-trash-fallback', 'Error out instead of using .find-dupes-trash/ on volumes without a system trash (e.g. NAS shares)')
-  .action(async (rootDir: string | undefined, opts: { port: number; db?: string; dryRun: boolean; force: boolean; trashFallback: boolean }) => {
+  .action(async (rootDir: string | undefined, opts: { port: number; mediaPort?: number; db?: string; dryRun: boolean; force: boolean; trashFallback: boolean }) => {
     // Without a root argument, use the root the scan recorded in the database (paths are
     // stored relative to it), falling back to the current directory for older databases.
     const dbPath = resolve(opts.db ?? `${rootDir ? resolve(rootDir) : process.cwd()}/.find-dupes.db`);
     const absRoot = rootDir ? resolve(rootDir) : readStoredRoot(dbPath) ?? process.cwd();
     const store = createCacheStore(dbPath, absRoot);
     if (opts.force) store.clearReportActions();
-    const server = createReportServer({ store, dryRun: opts.dryRun, trashFallback: opts.trashFallback, trashRoot: absRoot });
+    // Media gets a port of its own: a browser opens at most six connections per host:port,
+    // and videos streaming from a slow share would hold them all, queueing the page's saves.
+    const mediaPort = opts.mediaPort ?? opts.port + 1;
+    if (mediaPort === opts.port) program.error('--media-port must differ from --port.');
+    createMediaServer({ store }).listen(mediaPort);
+    const server = createReportServer({ store, dryRun: opts.dryRun, trashFallback: opts.trashFallback, trashRoot: absRoot, mediaPort });
     server.listen(opts.port, () => {
       console.log(`Report server running at http://localhost:${opts.port}`);
       console.log('Open your browser to review duplicates.');

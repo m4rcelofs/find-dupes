@@ -18,6 +18,44 @@ type ReportServerOptions = {
   trashImpl?: (path: string) => Promise<unknown>;
   /** The scan root: its volume's `.find-dupes-trash/` is what the header counts as in the trash. */
   trashRoot?: string;
+  /** Port of the media server (createMediaServer) the page should load pictures and videos from. */
+  mediaPort?: number;
+};
+
+/**
+ * Serves a file for `<img>`/`<video>` preview. Only paths known to the database (arbitrary
+ * paths return 404; non-absolute paths return 400).
+ */
+const serveMedia = (store: CacheStore): express.RequestHandler => (req, res) => {
+  const filePath = req.query.path as string;
+  if (!filePath || !isAbsolute(filePath)) {
+    res.status(400).send('Absolute path required');
+    return;
+  }
+  const file = store.getFileByPath(filePath);
+  if (!file) {
+    res.status(404).send('Not found');
+    return;
+  }
+  // A file moved or deleted since the scan is an ordinary 404, not a server error with a
+  // stack trace in the log.
+  res.sendFile(filePath, (err) => {
+    if (!err || res.headersSent) return;
+    const code = (err as NodeJS.ErrnoException).code;
+    res.status(code === 'ENOENT' || code === 'ENOTDIR' ? 404 : 500).send(code === 'ENOENT' ? 'File not found on disk' : 'Could not read file');
+  });
+};
+
+/**
+ * A server with only `GET /api/media`, listening on its own port. Browsers open at most six
+ * connections to one host:port, and every playing or preloading video holds one while it
+ * streams from a slow share; on the UI's port those would queue the page's own requests
+ * (saving a decision, loading the next group) behind them.
+ */
+export const createMediaServer = ({ store }: { store: CacheStore }): Express => {
+  const app = express();
+  app.get('/api/media', serveMedia(store));
+  return app;
 };
 
 /**
@@ -42,7 +80,9 @@ type ReportServerOptions = {
  *   failures are per-file, not batch-aborting. Files on volumes with no system trash (network
  *   shares) go to `.find-dupes-trash/` on that volume unless `trashFallback` is false.
  * - `GET  /api/media?path=...` — serve a file for `<img>`/`<video>` preview. Only serves paths
- *   known to the database (arbitrary paths return 404; non-absolute paths return 400).
+ *   known to the database (arbitrary paths return 404; non-absolute paths return 400). The
+ *   page uses createMediaServer's copy on its own port when `mediaPort` is set.
+ * - `GET  /api/config`         — `{ mediaPort }`: the port to load media from, or null.
  *
  * Serves the built Svelte UI from `ui/dist/` as static files if the directory exists.
  *
@@ -55,6 +95,7 @@ export const createReportServer = ({
   trashFallback = true,
   trashImpl,
   trashRoot,
+  mediaPort,
 }: ReportServerOptions): Express => {
   // Read from the folder at startup and after each commit, not tracked file by file.
   const countTrash = () => (trashRoot ? fallbackTrashSummary(trashRoot) : { count: 0, bytes: 0 });
@@ -108,6 +149,11 @@ export const createReportServer = ({
     res.json({ ok: true });
   });
 
+  // Where the page loads media from. Null: from this server (same origin).
+  app.get('/api/config', (_req, res) => {
+    res.json({ mediaPort: mediaPort ?? null });
+  });
+
   app.get('/api/pending-count', (_req, res) => {
     res.json({ ...store.getPendingDeleteSummary(), trashed });
   });
@@ -138,26 +184,7 @@ export const createReportServer = ({
     res.json({ dryRun: false, deleted, fallback, fallbackDir: FALLBACK_TRASH_DIR, errors });
   });
 
-  // Serve media files for preview (browser fetches these as <img src> / <video src>)
-  app.get('/api/media', (req, res) => {
-    const filePath = req.query.path as string;
-    if (!filePath || !isAbsolute(filePath)) {
-      res.status(400).send('Absolute path required');
-      return;
-    }
-    const file = store.getFileByPath(filePath);
-    if (!file) {
-      res.status(404).send('Not found');
-      return;
-    }
-    // A file moved or deleted since the scan is an ordinary 404, not a server error with a
-    // stack trace in the log.
-    res.sendFile(filePath, (err) => {
-      if (!err || res.headersSent) return;
-      const code = (err as NodeJS.ErrnoException).code;
-      res.status(code === 'ENOENT' || code === 'ENOTDIR' ? 404 : 500).send(code === 'ENOENT' ? 'File not found on disk' : 'Could not read file');
-    });
-  });
+  app.get('/api/media', serveMedia(store));
 
   return app;
 };

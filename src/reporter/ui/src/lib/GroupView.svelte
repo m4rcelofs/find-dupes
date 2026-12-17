@@ -1,6 +1,6 @@
 <script lang="ts">
   import FileCard from './FileCard.svelte';
-  import { saveAction } from './api.js';
+  import { saveAction, releaseVideo } from './api.js';
   import { playWindow, MAX_CONCURRENT_PLAYBACK, syncTarget, memberOffsets, startPositions } from './playback.js';
   import { describeRelation, timelineFor, isMirrored, metricLabel, isPartsGroup } from './relation.js';
   import { visibleMembers as visibleOf, comparesByQuality, bestMemberId as bestOf } from '../../../../review/order.js';
@@ -108,6 +108,13 @@
       // Rejects on an undecodable file; one bad copy must not stop the others.
       el.play().catch(() => {});
     }
+  });
+
+  // Leaving the group: stop its videos downloading, not just playing, so they give their
+  // connections and the share's bandwidth to the next group straight away.
+  $effect(() => {
+    const els = videoElements();
+    return () => els.forEach(releaseVideo);
   });
 
   // Keep the transport in sync with whatever the native controls do.

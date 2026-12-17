@@ -200,6 +200,7 @@ find-dupes report /Volumes/Photos
 |---|---|---|
 | `--db <path>` | `<root-dir>/.find-dupes.db` | Path to the SQLite database from a previous scan. Without `<root-dir>`, the root recorded by the scan is used |
 | `--port <n>` | `3000` | Port to listen on |
+| `--media-port <n>` | `--port` + 1 | Port that streams pictures and videos. Kept apart so videos loading from a slow share never hold up saving decisions (browsers open at most six connections per port) |
 | `--dry-run` | off | Log what would be trashed without moving anything |
 | `--no-trash-fallback` | off | Report an error instead of using `.find-dupes-trash/` on volumes with no system trash |
 

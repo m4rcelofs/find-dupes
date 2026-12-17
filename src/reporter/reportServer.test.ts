@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createCacheStore } from '../cache/cacheStore.js';
-import { createReportServer } from './reportServer.js';
+import { createReportServer, createMediaServer } from './reportServer.js';
 import { writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -206,6 +206,34 @@ describe('POST /api/commit', () => {
     expect(existsSync(fileToDelete)).toBe(true);
     liveStore.close();
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+});
+
+describe('GET /api/config', () => {
+  it('tells the page which port serves media', async () => {
+    const withMedia = createReportServer({ store, dryRun: true, mediaPort: 3001 });
+    expect((await request(withMedia).get('/api/config')).body).toEqual({ mediaPort: 3001 });
+  });
+
+  it('says null when media comes from the same server', async () => {
+    expect((await request(app).get('/api/config')).body).toEqual({ mediaPort: null });
+  });
+});
+
+describe('createMediaServer', () => {
+  it('serves known files and nothing else', async () => {
+    const dir = join(tmpdir(), 'find-dupes-media-server-test');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'clip.mp4');
+    writeFileSync(file, 'fake video bytes');
+    store.upsertFile({ path: file, size: 16, mtime: 1, mimeType: 'video/mp4' });
+    const media = createMediaServer({ store });
+
+    const res = await request(media).get(`/api/media?path=${encodeURIComponent(file)}`).set('Range', 'bytes=5-9');
+    expect(res.status).toBe(206); // range requests work, so videos can seek
+    expect(await request(media).get('/api/media?path=/nonexistent/file.mp4').then((r) => r.status)).toBe(404);
+    expect(await request(media).get('/api/review').then((r) => r.status)).toBe(404);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

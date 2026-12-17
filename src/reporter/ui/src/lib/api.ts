@@ -14,11 +14,39 @@ export const fetchReview = async (strategies: readonly string[] | null): Promise
   return res.json() as Promise<ReviewPage>;
 };
 
+// Origin media loads from. Empty: this page's own origin.
+let mediaBase = '';
+
+/**
+ * Asks the server where media is served. Call before anything renders a mediaUrl: the
+ * server streams media from its own port, so videos never use up the connections the page
+ * needs for its own requests. Falls back to this origin.
+ */
+export const loadConfig = async (): Promise<void> => {
+  try {
+    const res = await fetch('/api/config');
+    if (!res.ok) return;
+    const { mediaPort } = await res.json() as { mediaPort: number | null };
+    if (mediaPort) mediaBase = `${location.protocol}//${location.hostname}:${mediaPort}`;
+  } catch { /* same origin */ }
+};
+
+/**
+ * Stops a video downloading. Pausing alone keeps its connection open while it buffers, and
+ * an element dropped from the page keeps loading until it is garbage collected.
+ */
+export const releaseVideo = (video: HTMLVideoElement): void => {
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+};
+
 // Held so the browser doesn't drop the requests before they finish.
 let preloaded: Array<HTMLImageElement | HTMLVideoElement> = [];
 
 /** Start loading the next group's pictures and video headers, so it appears at once. */
 export const preloadGroup = (group: GroupWithMembers | undefined): void => {
+  for (const el of preloaded) if (el instanceof HTMLVideoElement) releaseVideo(el);
   preloaded = (group?.members ?? []).flatMap((m) => {
     const src = mediaUrl(m.file.path);
     if (m.file.mimeType.startsWith('image/')) {
@@ -91,4 +119,4 @@ export const commitDeletes = async (): Promise<CommitResult> => {
 };
 
 export const mediaUrl = (filePath: string): string =>
-  `/api/media?path=${encodeURIComponent(filePath)}`;
+  `${mediaBase}/api/media?path=${encodeURIComponent(filePath)}`;

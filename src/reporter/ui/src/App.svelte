@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fetchReview, preloadGroup, cleanupExact, commitDeletes, fetchPendingCount, type CommitResult, type ReviewPage } from './lib/api.js';
+  import { fetchReview, loadConfig, preloadGroup, cleanupExact, commitDeletes, fetchPendingCount, type CommitResult, type ReviewPage } from './lib/api.js';
   import { formatCommitProgress } from './lib/progress.js';
   import { availableStrategies, reconcileSelection } from './lib/filters.js';
   import { formatBytes } from '../../../cli/format.js';
@@ -68,6 +68,7 @@
 
   onMount(async () => {
     try {
+      await loadConfig(); // before the first card renders a media URL
       const first = await fetchReview(null);
       const all = availableStrategies(first.strategies).map((s) => s.strategy);
       // Set before the page so an empty saved selection never renders "no groups match".
