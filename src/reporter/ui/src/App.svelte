@@ -212,7 +212,7 @@
       {#if committing}
         Moving…
       {:else}
-        Commit Deletes{pendingCount > 0 ? ` (${pendingCount.toLocaleString('en-US')} · ~${formatBytes(pendingBytes)})` : ''}
+        Commit Deletes{pendingCount > 0 ? ` (${pendingCount.toLocaleString('en-US')} · ${formatBytes(pendingBytes)})` : ''}
       {/if}
     </button>
   </header>
