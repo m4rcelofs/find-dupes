@@ -9,6 +9,7 @@
   let page = $state<ReviewPage | null>(null);
   let status = $state('');
   let pendingCount = $state(0);
+  let pendingBytes = $state(0);
   // True on first paint: without it the empty-list branch renders "No duplicate groups
   // found." while the server loads the groups (seconds, on a network volume).
   let loading = $state(true);
@@ -20,7 +21,7 @@
   let selectedStrategies = $state<string[]>([]);
 
   const refreshPendingCount = async () => {
-    try { pendingCount = await fetchPendingCount(); } catch { /* ignore */ }
+    try { ({ count: pendingCount, bytes: pendingBytes } = await fetchPendingCount()); } catch { /* ignore */ }
   };
 
   const STORAGE_KEY = 'find-dupes.strategyFilter';
@@ -103,7 +104,7 @@
     const timer = setInterval(async () => {
       if (inFlight) return; // a slow poll must not queue up behind itself
       inFlight = true;
-      try { pendingCount = await fetchPendingCount(); }
+      try { ({ count: pendingCount, bytes: pendingBytes } = await fetchPendingCount()); }
       catch { /* transient — keep the last known count */ }
       finally { inFlight = false; }
     }, 1000);
@@ -211,7 +212,7 @@
       {#if committing}
         Moving…
       {:else}
-        Commit Deletes{pendingCount > 0 ? ` (${pendingCount})` : ''}
+        Commit Deletes{pendingCount > 0 ? ` (${pendingCount.toLocaleString('en-US')} · ~${formatBytes(pendingBytes)})` : ''}
       {/if}
     </button>
   </header>

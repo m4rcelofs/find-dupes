@@ -235,6 +235,25 @@ describe('report actions', () => {
     expect(deletes).not.toContain('/c.jpg');
   });
 
+  it('summarizes pending deletes, counting a file marked in two groups once', () => {
+    const idA = store.upsertFile({ path: '/a.jpg', size: 1000, mtime: 1, mimeType: 'image/jpeg' });
+    const idB = store.upsertFile({ path: '/b.jpg', size: 250, mtime: 1, mimeType: 'image/jpeg' });
+    const idC = store.upsertFile({ path: '/c.jpg', size: 4000, mtime: 1, mimeType: 'image/jpeg' });
+
+    const g1 = store.insertMatchGroup('exactHash', 'fp1', 100);
+    store.insertMatchGroupMember(g1, idA, 500);
+    store.insertMatchGroupMember(g1, idB, 400);
+    store.saveReportAction(g1, { [String(idA)]: 'delete', [String(idB)]: 'delete' });
+
+    const g2 = store.insertMatchGroup('perceptualImage', 'fp2', 90);
+    store.insertMatchGroupMember(g2, idA, 500);
+    store.insertMatchGroupMember(g2, idC, 300);
+    store.saveReportAction(g2, { [String(idA)]: 'delete', [String(idC)]: 'keep' });
+
+    expect(store.getPendingDeleteSummary()).toEqual({ count: 2, bytes: 1250 });
+    expect(store.getPendingDeletes()).toHaveLength(2);
+  });
+
   it('does not return paths where file is marked deleted', () => {
     const id = store.upsertFile({ path: '/a.jpg', size: 1, mtime: 1, mimeType: 'image/jpeg' });
     const groupId = store.insertMatchGroup('exactHash', 'abc', 100);

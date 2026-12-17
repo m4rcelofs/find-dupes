@@ -62,11 +62,11 @@ export const cleanupExact = async (): Promise<{ groups: number; files: number; b
   return res.json();
 };
 
-export const fetchPendingCount = async (): Promise<number> => {
+/** Files marked for deletion and their estimated total size (sizes recorded at scan time). */
+export const fetchPendingCount = async (): Promise<{ count: number; bytes: number }> => {
   const res = await fetch('/api/pending-count');
   if (!res.ok) throw new Error('Failed to fetch pending count');
-  const data = await res.json() as { count: number };
-  return data.count;
+  return res.json();
 };
 
 export type CommitResult = {

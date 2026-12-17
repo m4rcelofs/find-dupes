@@ -501,21 +501,30 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
    * The UI hides already-deleted files and tags already-kept ones, so an explicit
    * delete after seeing the "Previously kept" badge is an informed override.
    */
-  const getPendingDeletes = (): string[] => {
+  /** Files marked 'delete' and still on disk, once each even when several groups mark them. */
+  const pendingDeleteRows = (): Array<{ path: string; size: number }> => {
     const rows = db.prepare(`
-      SELECT DISTINCT f.path, f.id as file_id, ra.decisions_json
+      SELECT DISTINCT f.path, f.size, f.id as file_id, ra.decisions_json
       FROM report_actions ra
       JOIN match_group_members mgm ON mgm.group_id = ra.group_id
       JOIN files f ON f.id = mgm.file_id
       WHERE f.deleted = 0
-    `).all() as Array<{ path: string; file_id: number; decisions_json: string }>;
+    `).all() as Array<{ path: string; size: number; file_id: number; decisions_json: string }>;
 
-    return rows
-      .filter((row) => {
-        const decisions = JSON.parse(row.decisions_json) as Record<string, Decision>;
-        return decisions[String(row.file_id)] === 'delete';
-      })
-      .map((row) => toAbs(row.path));
+    const byPath = new Map<string, number>();
+    for (const row of rows) {
+      const decisions = JSON.parse(row.decisions_json) as Record<string, Decision>;
+      if (decisions[String(row.file_id)] === 'delete') byPath.set(row.path, row.size);
+    }
+    return [...byPath].map(([path, size]) => ({ path, size }));
+  };
+
+  const getPendingDeletes = (): string[] => pendingDeleteRows().map((row) => toAbs(row.path));
+
+  /** How many files Commit would trash and their total size, from the sizes recorded at scan time. */
+  const getPendingDeleteSummary = (): { count: number; bytes: number } => {
+    const rows = pendingDeleteRows();
+    return { count: rows.length, bytes: rows.reduce((sum, row) => sum + row.size, 0) };
   };
 
   /** Marks a file as deleted by path. Called after successfully moving it to the system trash. */
@@ -621,7 +630,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
     upsertSequence, getSequence, iterateSequences, getPairMetrics, getAllPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
-    getGroupsWithMembers, saveReportAction, getPendingDeletes, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, transaction, countGroups, close,
+    getGroupsWithMembers, saveReportAction, getPendingDeletes, getPendingDeleteSummary, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, transaction, countGroups, close,
     dbPath,
   };
 };

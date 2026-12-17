@@ -129,6 +129,15 @@ describe('GET /api/groups/all', () => {
   });
 });
 
+describe('GET /api/pending-count', () => {
+  it('returns the count and total size of files marked for deletion', async () => {
+    const { groupId, id1, id2 } = seedGroup();
+    store.saveReportAction(groupId, { [String(id1)]: 'keep', [String(id2)]: 'delete' });
+    const res = await request(app).get('/api/pending-count');
+    expect(res.body).toEqual({ count: 1, bytes: 800 });
+  });
+});
+
 describe('POST /api/commit', () => {
   it('returns dry-run list of files to delete', async () => {
     const { groupId, id1, id2 } = seedGroup();
