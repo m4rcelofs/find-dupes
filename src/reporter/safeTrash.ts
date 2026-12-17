@@ -1,5 +1,5 @@
 import trash from 'trash';
-import { statSync, mkdirSync, renameSync, existsSync } from 'node:fs';
+import { statSync, mkdirSync, renameSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, relative, join, extname, basename } from 'node:path';
 
 /** Directory created at the volume root to hold files from volumes with no system trash. */
@@ -17,14 +17,16 @@ type SafeTrashOptions = {
 };
 
 /**
- * Finds the mount point that `filePath` lives on by walking up until the device id changes.
+ * Finds the mount point that `filePath` (a file or a directory) lives on by walking up until the device id changes.
  *
  * On a NAS share this returns e.g. `/Volumes/Personal-Drive`; for anything on the boot
  * volume it returns `/`.
  */
 export const findVolumeRoot = (filePath: string): string => {
-  const { dev } = statSync(filePath);
-  let dir = dirname(filePath);
+  const stat = statSync(filePath);
+  const { dev } = stat;
+  // A directory may be the mount point itself; a file never is.
+  let dir = stat.isDirectory() ? filePath : dirname(filePath);
   for (;;) {
     const parent = dirname(dir);
     if (parent === dir) return dir;
@@ -62,6 +64,27 @@ export const moveToFallbackTrash = (filePath: string, volumeRoot: string): strin
   mkdirSync(dirname(destPath), { recursive: true });
   renameSync(filePath, destPath);
   return destPath;
+};
+
+/**
+ * Where the files now in `<volume of root>/.find-dupes-trash/` used to live, as absolute
+ * paths: the inverse of moveToFallbackTrash. Empty when the volume has no such folder.
+ * A copy renamed `-1`, `-2`, … to dodge a name clash maps to that renamed path.
+ */
+export const fallbackTrashOriginals = (root: string, volumeRoot = findVolumeRoot(root)): string[] => {
+  const trashDir = join(volumeRoot, FALLBACK_TRASH_DIR);
+  const originals: string[] = [];
+  const walk = (dir: string) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name !== '.DS_Store') originals.push(join(volumeRoot, relative(trashDir, full)));
+    }
+  };
+  walk(trashDir);
+  return originals;
 };
 
 /**

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findVolumeRoot, moveToFallbackTrash, safeTrash, FALLBACK_TRASH_DIR } from './safeTrash.js';
+import { findVolumeRoot, moveToFallbackTrash, safeTrash, fallbackTrashOriginals, FALLBACK_TRASH_DIR } from './safeTrash.js';
 
 let volume: string;
 
@@ -24,6 +24,11 @@ describe('findVolumeRoot', () => {
     // Everything under the OS temp dir lives on the root volume.
     expect(findVolumeRoot(seedFile('a.jpg'))).toBe('/');
   });
+
+  it('accepts a directory, including a mount point itself', () => {
+    expect(findVolumeRoot(volume)).toBe('/');
+    expect(findVolumeRoot('/')).toBe('/');
+  });
 });
 
 describe('moveToFallbackTrash', () => {
@@ -44,6 +49,19 @@ describe('moveToFallbackTrash', () => {
     expect(secondDest).not.toBe(firstDest);
     expect(readFileSync(firstDest, 'utf8')).toBe('first');
     expect(readFileSync(secondDest, 'utf8')).toBe('second');
+  });
+});
+
+describe('fallbackTrashOriginals', () => {
+  it('maps every file in the trash dir back to where it was moved from', () => {
+    moveToFallbackTrash(seedFile('photos/2024/a.jpg'), volume);
+    moveToFallbackTrash(seedFile('b.mp4'), volume);
+    seedFile(`${FALLBACK_TRASH_DIR}/.DS_Store`);
+    expect(fallbackTrashOriginals(volume, volume).sort()).toEqual([join(volume, 'b.mp4'), join(volume, 'photos/2024/a.jpg')]);
+  });
+
+  it('is empty when the volume has no trash dir', () => {
+    expect(fallbackTrashOriginals(volume, volume)).toEqual([]);
   });
 });
 

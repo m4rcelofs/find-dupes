@@ -535,6 +535,21 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     db.prepare('UPDATE files SET deleted = 1, trashed_at = ? WHERE path = ?').run(now(), toRel(path));
   };
 
+  /**
+   * Records files found in a trash folder as trashed, for those the database already knows
+   * are gone from disk. Recovers commits made before trashed_at existed. Returns how many
+   * rows changed.
+   */
+  const markTrashed = (paths: readonly string[]): number => {
+    const stmt = db.prepare('UPDATE files SET trashed_at = ? WHERE path = ? AND deleted = 1 AND trashed_at IS NULL');
+    const at = now();
+    let changed = 0;
+    db.transaction(() => {
+      for (const path of paths) changed += stmt.run(at, toRel(path)).changes;
+    })();
+    return changed;
+  };
+
   /** Files Commit has moved to the trash and their total size, as recorded at scan time. */
   const getTrashedSummary = (): { count: number; bytes: number } => {
     const row = db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM files WHERE trashed_at IS NOT NULL')
@@ -640,7 +655,7 @@ export const createCacheStore = (dbPath: string, rootDir?: string) => {
     upsertStrategyResult, getStrategyResult, getAllStrategyResults,
     upsertSequence, getSequence, iterateSequences, getPairMetrics, getAllPairMetrics, upsertPairMetrics,
     clearMatchGroupsForStrategy, insertMatchGroup, insertMatchGroupMember,
-    getGroupsWithMembers, saveReportAction, getPendingDeletes, getPendingDeleteSummary, getTrashedSummary, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, transaction, countGroups, close,
+    getGroupsWithMembers, saveReportAction, getPendingDeletes, getPendingDeleteSummary, getTrashedSummary, markTrashed, markFileDeletedByPath, clearReportActions, recordRoot, importFrom, getCacheIndex, transaction, countGroups, close,
     dbPath,
   };
 };
